@@ -55,6 +55,29 @@ async function main() {
   }
   console.log(`Queue: ${queue.length} images to check`);
 
+  // Stale output-path guard (Dec 2026 — lot 1137 split into 1137A/1137B).
+  // Output filenames are built from the LOT, but the cache is keyed by Drive file ID
+  // and is only re-rendered when the file's md5 changes. So when a lot is split or
+  // renamed, the photos keep cache entries pointing at the OLD lot's filenames: both
+  // 1137A and 1137B resolved to /img/slabs/1137-*.webp, and the site showed whichever
+  // photo was written there last, for both lots. Here, any cache entry whose paths
+  // don't match what its current lot would produce is dropped, so it re-renders under
+  // the right name. Files used by more than one lot are left alone (their expected
+  // path differs per lot, so they'd otherwise re-render on every build).
+  const idUses = {};
+  for (const item of queue) {
+    const id = extractFileId(item.url);
+    if (id) idUses[id] = (idUses[id] || 0) + 1;
+  }
+  let staleEntries = 0;
+  for (const item of queue) {
+    const id = extractFileId(item.url);
+    if (!id || idUses[id] !== 1 || !cache[id]) continue;
+    const expected = '/' + path.relative(process.cwd(), outputBase(item).file(800));
+    if (cache[id].path800 !== expected) { delete cache[id]; staleEntries++; }
+  }
+  if (staleEntries) console.log(`  ${staleEntries} cached image(s) were filed under an old lot name — re-rendering`);
+
   // Process in parallel batches
   let processed = 0, skipped = 0, errors = 0;
   const results = {}; // lot -> {slab, projects[]}
@@ -201,13 +224,21 @@ function ver(entry, p) {
   return md5 ? `${p}?v=${String(md5).slice(0, 8)}` : p;
 }
 
+// Where an item's WebPs live — one definition shared by generateWebP() and the
+// stale-path guard in main(), so the two can never disagree.
+function outputBase(item) {
+  const safeLot = item.lot.replace(/[^a-z0-9\-_]/gi,'_');
+  const safeBase = `${safeLot}${item.type==='project'?`_p${item.idx+1}`:''}`;
+  const subDir = item.type === 'project' ? path.join(PROJECT_DIR, safeLot) : SLAB_DIR;
+  return { subDir, file: w => path.join(subDir, `${safeBase}-${w}.webp`) };
+}
+
 async function generateWebP(tmpPath, item, sharp) {
-  const safeBase = `${item.lot.replace(/[^a-z0-9\-_]/gi,'_')}${item.type==='project'?`_p${item.idx+1}`:''}`;
-  const subDir = item.type === 'project' ? path.join(PROJECT_DIR, item.lot.replace(/[^a-z0-9\-_]/gi,'_')) : SLAB_DIR;
+  const { subDir, file } = outputBase(item);
   mkdirSync(subDir, { recursive: true });
   const paths = {};
   for (const w of WIDTHS) {
-    const outFile = path.join(subDir, `${safeBase}-${w}.webp`);
+    const outFile = file(w);
     await sharp(tmpPath).resize(w, null, { withoutEnlargement: true }).webp({ quality: QUALITY }).toFile(outFile);
     paths[`path${w}`] = '/' + path.relative(process.cwd(), outFile);
   }
