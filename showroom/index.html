@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Showroom — Victoria Stone Gallery</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,400&family=Jost:wght@300;400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<style>
+/* ═══════════════════════════════════════════════════════════════════════════
+   VSG SHOWROOM — /showroom/
+   Built for the 65" showroom OLED, driven from a laptop (HDMI) or later a
+   Mac mini. Two modes:
+     • Showcase — the always-on loop: slab photography + StoneRender scenes
+       + short info cards. Nothing stays still for long (OLED burn-in).
+     • Browse   — staff + customer selection: grid, stone viewer with zoom,
+       bookmatch preview, side-by-side compare, QR to the website.
+   Full-resolution images come from /api/showroom-image (Drive originals);
+   grid thumbnails come from the CDN pipeline (/image-manifest-cdn.json).
+   Settings (featured stones, timings) are kept per browser in localStorage.
+   ═══════════════════════════════════════════════════════════════════════════ */
+:root{
+  --bg:#0d0b09;--bg2:#15120f;--panel:#1b1814;--line:rgba(200,184,154,.18);
+  --cream:#F5F0E8;--stone:#C8B89A;--stone-dim:rgba(200,184,154,.62);
+  --gold:#B8963C;--gold-l:#D4AF6A;
+  --serif:'Cormorant Garamond',Georgia,serif;--sans:'Jost',system-ui,sans-serif;
+  --xf:1.4s;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--cream);font-family:var(--sans);font-weight:300;overflow:hidden;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.hidden{display:none!important}
+.logo{display:block;fill:currentColor;color:var(--cream)}
+.eyebrow{font-family:var(--sans);font-weight:500;text-transform:uppercase;letter-spacing:.32em;color:var(--gold-l)}
+
+/* ── Loading ─────────────────────────────────────────────────────────────── */
+#loading{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vh;z-index:50;background:var(--bg)}
+#loading .logo{width:30vw}
+#loadMsg{font-size:1.1vw;letter-spacing:.2em;text-transform:uppercase;color:var(--stone-dim)}
+
+/* ── Showcase ────────────────────────────────────────────────────────────── */
+#showcase{position:fixed;inset:0;background:#000;cursor:none}
+.scene{position:absolute;inset:0;overflow:hidden;opacity:0;transition:opacity var(--xf) ease}
+.scene.on{opacity:1}
+.scene img.kb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;will-change:transform}
+.scene img.blur{position:absolute;inset:-6%;width:112%;height:112%;object-fit:cover;filter:blur(3vw) brightness(.38) saturate(.9)}
+.frame{position:absolute;top:50%;width:71.6vw;transform:translateY(-50%);box-shadow:0 2vh 6vh rgba(0,0,0,.55)}
+.frame img{display:block;width:100%;height:auto}
+.frame.r{right:4vw}.frame.l{left:4vw}
+.side{position:absolute;top:0;bottom:0;width:20.4vw;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:1.6vh}
+.side.l{left:4vw}.side.r{right:4vw}
+.side .rule{width:3vw;height:1px;background:var(--gold-l);opacity:.8}
+.side .eyebrow{font-size:.95vw}
+.side .nm{font-family:var(--serif);font-weight:400;font-size:2.7vw;line-height:1.1}
+.title{position:absolute;bottom:0;left:0;right:0;padding:0 6vw 7vh;background:linear-gradient(to top,rgba(0,0,0,.62),rgba(0,0,0,0) 100%);height:45%;display:flex;flex-direction:column;justify-content:flex-end;opacity:0;transition:opacity 1.2s ease}
+.title.r{align-items:flex-end;text-align:right}
+.title.show{opacity:1}
+.title .rule{width:5vw;height:1px;background:var(--gold-l);margin-bottom:2vh;opacity:.85}
+.title .eyebrow{font-size:1.15vw;margin-bottom:1.2vh}
+.title .nm{font-family:var(--serif);font-weight:400;font-size:4.2vw;line-height:1.05}
+.cap{position:absolute;right:5vw;bottom:5vh;text-align:right;opacity:0;transition:opacity 1.2s ease;text-shadow:0 .2vh 1vh rgba(0,0,0,.6)}
+.cap.show{opacity:1}
+.cap .eyebrow{font-size:.85vw;margin-bottom:.6vh}
+.cap .nm{font-family:var(--serif);font-size:2vw}
+.card{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:3.5vh;padding:0 8vw}
+.card .logo{width:var(--lw,36vw)}
+.card h2{font-family:var(--serif);font-weight:400;font-size:3.3vw;line-height:1.15}
+.card .eyebrow{font-size:1.2vw}
+.card .sub{font-size:1.35vw;color:var(--stone);letter-spacing:.02em}
+.card.split{flex-direction:row;justify-content:space-between;text-align:left;padding:0 9vw}
+.card.split .col{display:flex;flex-direction:column;gap:2.6vh;align-items:flex-start}
+.qrbox{background:#fff;padding:1.2vw;border-radius:.4vw;line-height:0}
+.qrbox svg,.qrbox img{width:15vw;height:15vw;display:block}
+.qrlabel{font-size:.9vw;letter-spacing:.3em;text-transform:uppercase;color:var(--stone);margin-top:2vh;text-align:center}
+#hint{position:absolute;bottom:3.5vh;left:50%;transform:translateX(-50%);font-size:.85vw;letter-spacing:.3em;text-transform:uppercase;color:rgba(245,240,232,.55);opacity:0;transition:opacity 1s}
+#hint.show{opacity:1}
+
+/* ── Browse ──────────────────────────────────────────────────────────────── */
+#browse{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg)}
+.bar{display:flex;align-items:center;gap:1.4vw;padding:1.6vh 2.4vw;border-bottom:1px solid var(--line);background:var(--bg2)}
+.bar .logo{width:12vw;cursor:pointer}
+.search{flex:0 1 22vw;background:#0b0a08;border:1px solid var(--line);color:var(--cream);font:inherit;font-size:1vw;padding:.9vh 1vw;border-radius:2px;outline:none}
+.search:focus{border-color:var(--gold)}
+.chips{display:flex;gap:.5vw;flex-wrap:wrap;flex:1}
+.chip{font-size:.78vw;letter-spacing:.16em;text-transform:uppercase;padding:.7vh .9vw;border:1px solid var(--line);color:var(--stone);border-radius:2px}
+.chip.on{background:var(--gold);color:#120f0b;border-color:var(--gold);font-weight:500}
+.btn{font-size:.8vw;letter-spacing:.18em;text-transform:uppercase;padding:.9vh 1.1vw;border:1px solid var(--gold);color:var(--gold-l);border-radius:2px;white-space:nowrap}
+.btn:hover,.btn.on{background:var(--gold);color:#120f0b}
+.btn.ghost{border-color:var(--line);color:var(--stone)}
+.row2{display:flex;align-items:center;gap:1vw;padding:1.2vh 2.4vw;border-bottom:1px solid var(--line)}
+.count{font-size:.85vw;color:var(--stone-dim);letter-spacing:.1em;margin-left:auto}
+#grid{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(15vw,1fr));gap:1vw;padding:1.6vw 2.4vw 3vw;align-content:start}
+.tile{position:relative;background:var(--panel);cursor:pointer;border:1px solid transparent;transition:border-color .2s}
+.tile:hover{border-color:var(--gold)}
+.tile .ph{aspect-ratio:4/3;background:#0a0908 center/cover no-repeat}
+.tile .meta{padding:1vh .9vw 1.3vh}
+.tile .nm{font-family:var(--serif);font-size:1.45vw;line-height:1.15}
+.tile .sm{font-size:.72vw;letter-spacing:.16em;text-transform:uppercase;color:var(--stone-dim);margin-top:.4vh}
+.tile .badge{position:absolute;top:.6vw;right:.6vw;font-size:.65vw;letter-spacing:.14em;text-transform:uppercase;background:rgba(13,11,9,.78);color:var(--gold-l);padding:.4vh .5vw}
+.tile .cmp{position:absolute;top:.6vw;left:.6vw;width:1.8vw;height:1.8vw;border-radius:50%;background:rgba(13,11,9,.7);color:var(--cream);font-size:1.2vw;line-height:1.8vw;text-align:center}
+.tile .cmp.on{background:var(--gold);color:#120f0b}
+.empty{grid-column:1/-1;text-align:center;padding:10vh 0;font-family:var(--serif);font-style:italic;font-size:1.6vw;color:var(--stone-dim)}
+#tray{display:flex;align-items:center;gap:1vw;padding:1.2vh 2.4vw;border-top:1px solid var(--line);background:var(--bg2)}
+#tray .t{font-size:.85vw;color:var(--stone)}
+
+/* ── Viewer ──────────────────────────────────────────────────────────────── */
+#viewer{position:fixed;inset:0;background:#070605;display:grid;grid-template-columns:1fr 22vw;grid-template-rows:1fr auto}
+#stage{position:relative;overflow:hidden;background:#070605;cursor:zoom-in}
+#stage.zoom{cursor:zoom-out}
+#stage img.main{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transition:opacity .5s,transform .35s ease;transform-origin:50% 50%}
+#stage.zoom img.main{transition:opacity .5s}
+#book{position:absolute;inset:0;display:flex}
+#book div{flex:1;background:#070605 no-repeat;background-size:auto 135%;background-position:50% 46%}
+#book.v div{background-size:135% auto}
+#book div:last-child{transform:scaleX(-1)}
+#book.v{flex-direction:column}
+#book.v div:last-child{transform:scaleY(-1)}
+.nav{position:absolute;top:50%;transform:translateY(-50%);width:4vw;height:8vh;font-size:2.6vw;color:rgba(245,240,232,.7);background:rgba(0,0,0,.25)}
+.nav:hover{color:var(--gold-l)}
+.nav.p{left:0}.nav.n{right:0}
+#spin{position:absolute;top:50%;left:50%;width:3vw;height:3vw;margin:-1.5vw;border:2px solid var(--line);border-top-color:var(--gold-l);border-radius:50%;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+#info{grid-row:1/3;grid-column:2;background:var(--bg2);border-left:1px solid var(--line);padding:3vh 1.6vw;display:flex;flex-direction:column;gap:2vh;overflow-y:auto}
+#info .nm{font-family:var(--serif);font-size:2.6vw;line-height:1.05}
+#info .eyebrow{font-size:.8vw}
+.lots{border-top:1px solid var(--line)}
+.lot{padding:1.2vh 0;border-bottom:1px solid var(--line);font-size:.85vw;color:var(--stone);display:grid;grid-template-columns:auto 1fr;gap:.3vh 1vw;cursor:pointer}
+.lot.on{color:var(--cream)}
+.lot b{font-weight:500;color:var(--gold-l);letter-spacing:.06em}
+.lot span.k{color:var(--stone-dim)}
+.tools{display:grid;grid-template-columns:1fr 1fr;gap:.6vw;margin-top:auto}
+.tools .btn{text-align:center;white-space:normal;font-size:.68vw;letter-spacing:.14em;padding:1vh .4vw}
+#strip{grid-column:1;display:flex;gap:.5vw;padding:1vh 1vw;background:#0b0a08;border-top:1px solid var(--line);overflow-x:auto}
+#strip .th{flex:0 0 auto;height:9vh;aspect-ratio:16/10;background:#000 center/cover no-repeat;border:2px solid transparent;cursor:pointer;opacity:.7;position:relative}
+#strip .th.on{border-color:var(--gold);opacity:1}
+#strip .th em{position:absolute;left:0;bottom:0;font-style:normal;font-size:.6vw;letter-spacing:.12em;text-transform:uppercase;background:rgba(0,0,0,.65);padding:.2vh .4vw;color:var(--stone)}
+#res{position:absolute;left:1vw;bottom:1vh;font-size:.7vw;letter-spacing:.1em;color:rgba(245,240,232,.45)}
+
+/* ── Compare ─────────────────────────────────────────────────────────────── */
+#compare{position:fixed;inset:0;background:#070605;display:flex;flex-direction:column}
+#cmpCols{flex:1;display:flex;gap:.4vw;padding:.4vw}
+.cc{flex:1;position:relative;background:#000 no-repeat;background-size:auto 128%;background-position:50% 46%}
+.cc.scene-img{background-size:cover;background-position:center}
+.cc .lbl{position:absolute;left:0;right:0;bottom:0;padding:5vh 1.4vw 2.4vh;background:linear-gradient(to top,rgba(0,0,0,.75),transparent)}
+.cc .lbl .nm{font-family:var(--serif);font-size:2.2vw}
+.cc .lbl .eyebrow{font-size:.75vw}
+
+/* ── Modals ──────────────────────────────────────────────────────────────── */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;z-index:40}
+.box{background:var(--panel);border:1px solid var(--line);padding:3vh 2.4vw;max-height:88vh;display:flex;flex-direction:column;gap:2vh}
+.box h3{font-family:var(--serif);font-weight:400;font-size:2vw}
+.box p{font-size:.9vw;color:var(--stone);max-width:40vw;line-height:1.5}
+#qrModal .box{align-items:center;text-align:center}
+#setList{overflow-y:auto;columns:3;column-gap:2vw;min-width:60vw;max-height:52vh;padding-right:1vw}
+#setList label{display:flex;gap:.6vw;align-items:center;font-size:.9vw;padding:.4vh 0;break-inside:avoid;cursor:pointer}
+#setList input{accent-color:var(--gold)}
+.setrow{display:flex;gap:1.5vw;align-items:center;font-size:.9vw;color:var(--stone);flex-wrap:wrap}
+.setrow input[type=number]{width:5vw;background:#0b0a08;border:1px solid var(--line);color:var(--cream);font:inherit;padding:.5vh .5vw}
+.setrow label{display:flex;gap:.5vw;align-items:center}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="vsgLogo" viewBox="0 0 2880 528"><g transform="translate(0.000000,528.000000) scale(0.100000,-0.100000)"
+fill="currentColor" stroke="none">
+<path d="M67 5254 c-3 -3 16 -43 43 -87 26 -45 57 -98 68 -117 11 -19 60 -105
+109 -190 50 -85 125 -216 168 -290 43 -74 97 -168 121 -207 24 -40 44 -75 44
+-77 0 -3 22 -41 50 -86 27 -45 50 -83 50 -86 0 -2 20 -37 44 -77 37 -61 79
+-134 177 -304 11 -18 27 -48 38 -65 57 -100 457 -792 481 -833 10 -16 41 -70
+70 -120 29 -49 61 -105 71 -122 11 -18 27 -48 38 -65 23 -42 158 -273 181
+-313 89 -153 120 -207 120 -210 0 -2 22 -40 50 -85 27 -45 50 -83 50 -86 0 -2
+20 -37 44 -77 24 -39 78 -133 121 -207 43 -74 85 -148 95 -165 87 -149 168
+-289 193 -335 16 -30 33 -59 38 -65 4 -5 40 -66 79 -135 40 -69 81 -140 91
+-157 11 -18 27 -48 38 -65 10 -18 42 -73 71 -123 29 -49 64 -110 78 -135 13
+-25 34 -61 46 -80 26 -43 43 -72 80 -138 l29 -52 3275 2 3275 3 135 235 c74
+129 146 255 159 280 14 25 47 81 73 125 26 44 59 100 72 125 14 25 112 196
+218 380 106 184 204 355 218 380 13 25 46 81 72 125 26 44 59 100 73 125 13
+25 129 227 257 450 128 223 246 430 263 460 16 30 33 60 37 65 4 6 17 26 28
+45 20 36 115 202 157 275 24 42 233 405 268 465 11 19 33 60 50 90 17 30 38
+67 49 82 10 14 18 29 18 32 0 3 14 29 31 58 34 56 56 95 90 156 12 20 25 42
+29 47 4 6 21 35 37 65 17 30 72 127 123 215 51 88 104 180 118 205 14 25 50
+88 80 140 191 329 292 509 292 519 0 17 -278 15 -321 -3 -51 -21 -57 -31 -299
+-456 -20 -36 -133 -231 -250 -435 -117 -203 -226 -395 -243 -425 -16 -30 -33
+-59 -37 -65 -4 -5 -17 -27 -29 -48 -12 -20 -31 -54 -43 -75 -12 -20 -38 -66
+-58 -102 -20 -36 -46 -82 -58 -102 -12 -21 -30 -53 -41 -70 -10 -18 -51 -89
+-91 -158 -40 -69 -86 -150 -103 -180 -16 -30 -38 -67 -49 -82 -10 -14 -18 -28
+-18 -31 0 -3 -41 -76 -91 -163 -50 -88 -100 -175 -111 -194 -11 -19 -24 -39
+-28 -45 -4 -5 -21 -35 -37 -65 -17 -30 -117 -206 -223 -390 -106 -184 -201
+-351 -212 -370 -11 -19 -42 -72 -69 -118 -27 -45 -49 -84 -49 -86 0 -2 -18
+-34 -40 -70 -22 -36 -40 -68 -40 -72 0 -3 -8 -18 -18 -32 -11 -15 -33 -52 -49
+-82 -25 -44 -138 -243 -274 -477 -11 -18 -28 -49 -39 -69 -11 -19 -27 -45 -34
+-57 -8 -12 -23 -38 -33 -57 -79 -147 -117 -201 -157 -225 l-43 -25 -536 0
+c-549 0 -561 1 -528 35 5 6 42 66 81 135 40 69 82 141 93 160 11 19 33 60 50
+90 17 30 38 67 49 82 10 14 18 29 18 33 0 4 8 19 18 33 11 15 33 52 49 82 17
+30 63 111 103 180 102 176 306 530 600 1040 81 140 198 343 260 450 62 107
+126 220 143 250 17 30 48 84 69 119 21 34 38 65 38 68 0 3 8 17 18 31 11 15
+33 52 49 82 17 30 72 127 123 215 131 227 128 222 149 258 127 223 259 451
+281 487 15 25 39 65 53 90 13 25 57 101 97 170 40 69 86 150 103 180 16 30 38
+67 49 82 10 14 18 29 18 32 0 3 14 29 31 58 18 29 40 67 49 83 132 227 170
+295 170 304 0 14 -261 15 -311 1 -39 -11 -67 -37 -97 -90 -11 -19 -52 -90 -91
+-157 -149 -257 -211 -365 -211 -368 0 -2 -18 -33 -41 -70 -47 -78 -67 -113
+-121 -209 -21 -38 -42 -74 -47 -80 -4 -6 -22 -36 -38 -66 -17 -30 -63 -111
+-103 -180 -40 -69 -84 -145 -98 -170 -13 -25 -46 -81 -72 -125 -26 -44 -103
+-177 -170 -295 -67 -118 -144 -251 -170 -295 -26 -44 -59 -100 -72 -125 -14
+-25 -58 -101 -98 -170 -40 -69 -80 -138 -90 -155 -9 -16 -33 -57 -52 -90 -20
+-33 -47 -80 -60 -105 -23 -41 -185 -322 -228 -395 -55 -93 -287 -498 -313
+-545 -16 -30 -33 -59 -37 -65 -5 -5 -76 -129 -160 -275 -84 -146 -160 -278
+-170 -295 -100 -172 -168 -290 -196 -340 -18 -33 -46 -77 -63 -97 -59 -71 -35
+-68 -623 -68 -290 0 -528 3 -528 6 0 6 3 11 180 319 72 126 135 234 139 240 5
+5 22 35 38 65 25 46 121 212 193 335 17 29 176 306 529 920 95 165 176 305
+181 310 4 6 21 35 37 65 24 44 169 296 273 475 21 37 235 407 261 453 11 18
+38 66 60 105 23 40 49 86 59 102 86 147 168 289 193 335 16 30 33 60 37 65 8
+10 212 362 258 445 32 58 232 403 288 499 64 108 71 103 -115 99 -143 -3 -163
+-5 -188 -24 -22 -16 -221 -338 -250 -404 -3 -8 -14 -26 -23 -40 -9 -14 -31
+-50 -47 -80 -17 -30 -63 -111 -103 -180 -95 -164 -106 -183 -131 -227 -12 -21
+-25 -42 -29 -48 -4 -5 -21 -35 -37 -65 -36 -67 -168 -295 -233 -405 -26 -44
+-59 -100 -72 -125 -21 -38 -81 -141 -191 -330 -11 -19 -46 -80 -77 -135 -31
+-55 -108 -188 -170 -295 -126 -218 -142 -246 -169 -292 -10 -18 -60 -105 -111
+-193 -51 -88 -106 -185 -123 -215 -16 -30 -33 -59 -37 -65 -5 -5 -93 -158
+-198 -340 -104 -181 -213 -370 -242 -420 -29 -49 -64 -110 -78 -135 -14 -25
+-50 -88 -80 -140 -30 -52 -63 -110 -73 -127 -39 -67 -58 -101 -129 -223 -40
+-69 -86 -150 -103 -180 -45 -81 -53 -91 -98 -122 l-42 -28 -534 0 c-293 0
+-533 4 -533 8 0 4 4 12 9 18 9 9 161 270 224 384 16 30 38 67 49 82 10 14 18
+29 18 32 0 4 20 39 44 79 24 39 78 133 121 207 43 74 87 151 98 170 11 19 33
+60 50 90 16 30 33 60 37 65 4 6 17 26 28 45 92 162 285 497 291 505 5 5 22 35
+38 65 17 30 63 111 103 180 95 164 106 183 131 228 12 20 25 42 29 47 4 6 21
+35 37 65 36 67 168 295 233 405 26 44 59 100 72 125 14 25 58 101 98 170 40
+69 83 143 95 165 44 77 133 232 245 425 117 202 137 238 169 293 10 17 87 151
+170 297 84 145 156 269 160 275 5 5 22 35 38 65 57 104 174 305 184 315 29 30
+9 35 -142 35 -192 0 -208 -7 -269 -114 -9 -17 -50 -87 -90 -156 -40 -68 -81
+-138 -90 -155 -134 -235 -324 -562 -330 -570 -4 -5 -21 -35 -37 -65 -26 -46
+-216 -378 -273 -475 -10 -16 -68 -118 -130 -225 -119 -206 -127 -220 -191
+-333 -23 -40 -49 -85 -59 -102 -86 -147 -168 -289 -193 -335 -16 -30 -33 -59
+-37 -65 -8 -10 -214 -367 -258 -445 -13 -25 -64 -112 -112 -195 -48 -82 -122
+-211 -165 -285 -43 -74 -86 -150 -96 -168 -11 -17 -27 -47 -38 -65 -17 -29
+-67 -117 -120 -209 -10 -18 -42 -73 -71 -123 -29 -49 -66 -115 -83 -145 -16
+-30 -33 -59 -37 -65 -4 -5 -17 -26 -28 -45 -247 -436 -264 -462 -320 -486 -39
+-16 -1074 -22 -1080 -6 -1 5 57 112 129 238 73 126 149 258 169 294 20 36 88
+153 150 260 62 107 126 220 143 250 16 30 33 60 37 65 4 6 17 26 28 45 22 39
+235 409 262 455 80 137 120 207 120 210 0 2 18 33 41 70 47 78 67 113 121 209
+21 38 42 74 47 80 4 6 22 36 38 66 25 46 209 366 273 475 10 17 95 165 190
+330 94 165 175 305 180 310 4 6 21 35 37 65 25 46 107 188 193 335 10 17 36
+62 59 102 167 292 303 528 310 538 5 5 22 35 38 65 17 30 69 122 116 204 48
+82 84 152 81 157 -9 16 -291 11 -322 -5 -44 -23 -64 -51 -187 -266 -123 -213
+-364 -633 -395 -685 -57 -98 -207 -358 -233 -405 -17 -30 -48 -84 -69 -119
+-21 -34 -38 -65 -38 -68 0 -3 -8 -17 -18 -31 -11 -15 -33 -52 -49 -82 -17 -30
+-72 -127 -123 -215 -130 -225 -128 -222 -149 -257 -10 -18 -78 -136 -151 -263
+-73 -126 -150 -259 -170 -295 -20 -36 -70 -121 -110 -190 -40 -69 -86 -150
+-103 -180 -16 -30 -38 -67 -49 -82 -10 -14 -18 -29 -18 -32 0 -3 -14 -29 -31
+-58 -44 -73 -52 -88 -176 -303 -241 -416 -336 -582 -356 -615 -11 -19 -38 -66
+-59 -104 -21 -38 -42 -74 -47 -80 -4 -6 -22 -36 -38 -66 -96 -176 -198 -346
+-227 -378 -44 -50 -151 -68 -212 -37 -56 28 -86 71 -284 420 -34 61 -75 130
+-90 155 -15 25 -39 65 -53 90 -13 25 -66 116 -116 203 -257 444 -285 492 -330
+570 -10 17 -50 86 -88 152 -205 353 -298 515 -320 555 -14 25 -38 65 -53 90
+-15 25 -56 95 -90 155 -63 110 -147 256 -266 458 -35 59 -64 109 -64 112 0 2
+-23 40 -50 85 -28 45 -50 83 -50 86 0 2 -20 37 -44 77 -24 39 -78 133 -121
+207 -43 74 -85 149 -95 165 -10 17 -59 102 -110 190 -51 88 -101 175 -111 193
+-39 67 -59 101 -134 232 -43 74 -97 168 -121 207 -24 40 -44 75 -44 77 0 2
+-19 35 -42 72 -23 38 -55 94 -71 124 -76 140 -94 150 -292 150 -78 0 -144 -3
+-148 -6z M17295 3949 c-65 -14 -117 -30 -162 -50 -24 -11 -45 -19 -47 -19 -22
+0 -142 -86 -200 -144 -317 -313 -299 -855 37 -1137 210 -176 512 -235 801
+-155 120 33 336 171 336 214 0 9 -50 67 -112 129 l-112 112 -56 -53 c-213
+-203 -570 -156 -704 93 -95 178 -71 429 55 566 173 188 462 200 642 27 l49
+-47 64 70 c120 129 156 175 151 188 -9 23 -124 105 -195 138 -66 32 -85 38
+-197 64 -67 16 -286 18 -350 4z M21580 3939 c-41 -10 -84 -23 -95 -28 -11 -5
+-42 -19 -70 -31 -280 -125 -451 -433 -423 -765 29 -345 243 -592 593 -687 67
+-18 343 -18 410 0 275 75 477 254 559 496 127 375 -34 784 -373 950 -135 66
+-229 86 -398 85 -91 0 -150 -6 -203 -20z m295 -294 c358 -68 493 -537 230
+-801 -209 -210 -591 -148 -712 114 -123 265 -6 591 239 666 126 38 145 40 243
+21z M27770 3894 c-16 -37 -30 -68 -30 -70 0 -2 -11 -27 -24 -56 -13 -29 -43
+-98 -66 -153 -23 -55 -50 -118 -60 -141 -11 -22 -29 -65 -40 -95 -12 -29 -32
+-77 -46 -107 -13 -29 -24 -55 -24 -57 0 -2 -13 -34 -30 -70 -16 -36 -30 -68
+-30 -70 0 -2 -11 -28 -24 -57 -13 -29 -45 -102 -70 -163 -26 -60 -51 -119 -56
+-130 -48 -104 -118 -280 -114 -286 3 -5 79 -9 169 -9 l164 0 17 38 c9 20 20
+46 25 57 5 11 28 70 53 130 l45 110 314 3 314 2 14 -32 c7 -18 23 -55 35 -83
+12 -27 37 -86 54 -130 17 -44 37 -83 43 -87 17 -11 325 -10 331 1 3 5 -1 21
+-8 37 -8 16 -22 47 -31 69 -10 22 -23 54 -30 70 -8 17 -28 66 -45 110 -17 44
+-43 104 -56 133 -13 29 -24 55 -24 57 0 3 -9 27 -21 53 -12 26 -24 56 -29 67
+-4 11 -13 34 -20 50 -96 228 -150 357 -150 360 0 3 -11 28 -24 57 -13 29 -39
+89 -56 133 -17 44 -42 103 -54 130 -12 28 -33 77 -46 110 -35 90 -24 85 -191
+85 l-149 0 -30 -66z m253 -547 c38 -94 79 -194 92 -222 12 -27 21 -53 18 -57
+-6 -11 -370 -10 -377 0 -2 4 1 21 8 37 7 17 33 77 56 135 24 58 51 123 60 145
+9 22 25 61 35 88 10 26 23 47 29 47 6 0 42 -78 79 -173z M12860 3931 c0 -10 8
+-31 36 -96 7 -16 63 -156 124 -310 61 -154 117 -293 124 -310 14 -33 45 -108
+72 -172 10 -24 70 -172 133 -330 l116 -288 150 -3 151 -2 248 622 c136 343
+254 637 261 653 42 95 85 211 85 227 0 17 -13 18 -169 18 l-169 0 -22 -57
+c-12 -32 -26 -67 -30 -78 -8 -19 -74 -191 -142 -370 -16 -44 -34 -89 -38 -100
+-4 -11 -27 -69 -50 -130 -23 -60 -46 -119 -51 -130 -5 -11 -20 -51 -33 -90
+-13 -38 -28 -71 -34 -73 -5 -1 -30 55 -56 125 -26 70 -61 164 -78 208 -16 44
+-39 104 -49 133 -10 28 -28 76 -38 105 -10 28 -38 102 -61 162 -23 61 -50 133
+-60 160 -10 28 -25 68 -33 90 l-15 40 -186 3 c-116 1 -186 -1 -186 -7z M15330
+3938 c-1 -6 -1 -1484 0 -1496 0 -10 36 -12 163 -10 l162 3 0 750 0 750 -162 3
+c-90 1 -163 1 -163 0z M18922 3788 l3 -153 227 -3 228 -2 2 -598 3 -597 160 0
+160 0 5 595 c3 327 6 596 8 597 1 2 102 4 225 5 l222 3 0 150 0 150 -623 3
+-623 2 3 -152z M23596 3932 c-7 -12 -6 -1470 1 -1489 7 -18 323 -19 323 0 1 6
+0 108 0 226 0 148 3 217 11 227 9 11 41 14 130 14 l118 0 39 -52 c21 -29 96
+-137 166 -240 l127 -188 184 0 c101 0 186 4 189 8 3 5 -76 122 -174 261 -176
+247 -196 281 -165 281 51 0 174 90 224 164 61 90 76 149 76 291 0 257 -98 395
+-340 482 -45 16 -97 18 -477 21 -256 2 -429 -1 -432 -6z m791 -313 c175 -97
+157 -348 -27 -399 -63 -18 -427 -13 -434 6 -8 21 -8 399 1 407 3 4 100 7 214
+7 193 0 211 -2 246 -21z M25868 3198 c-2 -425 1 -748 6 -756 7 -9 47 -12 165
+-10 l156 3 0 750 0 750 -162 3 -163 2 -2 -742z M13110 1668 c-128 -26 -203
+-105 -203 -213 -1 -120 60 -174 253 -224 166 -44 220 -78 220 -139 0 -73 -70
+-115 -191 -115 -96 0 -161 18 -230 65 -26 17 -27 17 -41 -5 -39 -59 -30 -78
+52 -115 180 -79 406 -48 484 67 39 59 42 157 6 212 -38 58 -80 78 -275 131
+-125 33 -165 63 -165 121 0 80 68 127 181 127 57 0 173 -30 194 -51 16 -16 26
+-10 41 27 19 46 15 57 -33 79 -79 38 -204 52 -293 33z M14830 1665 c-217 -50
+-346 -239 -311 -456 24 -149 137 -273 287 -317 52 -15 214 -16 251 -1 203 82
+289 206 281 403 -10 261 -244 432 -508 371z m164 -96 c160 -44 230 -133 230
+-294 0 -95 -8 -123 -61 -191 -96 -127 -310 -141 -439 -30 -108 93 -128 284
+-41 398 76 99 201 147 311 117z M18350 1666 c-264 -73 -385 -332 -268 -573
+103 -210 396 -281 621 -149 l47 27 0 164 c0 91 -3 165 -7 165 -5 0 -73 1 -153
+1 l-145 1 -3 -51 -3 -51 100 0 101 0 0 -89 0 -88 -51 -22 c-155 -64 -350 9
+-415 156 -25 56 -23 185 3 244 80 178 318 230 485 106 l28 -21 30 29 c38 36
+38 48 -2 78 -101 76 -251 105 -368 73z M13679 1663 c-16 -93 -16 -92 129 -95
+l127 -3 5 -340 5 -340 50 0 50 0 5 340 c3 187 7 341 8 342 1 1 59 4 130 5
+l127 3 0 45 0 45 -317 3 c-175 1 -319 -1 -319 -5z M15665 1658 c-3 -7 -4 -184
+-3 -393 l3 -380 43 -3 c73 -5 72 -13 70 288 -2 148 0 271 3 275 3 3 102 -115
+220 -262 252 -314 243 -305 289 -301 l35 3 5 375 c3 206 1 383 -3 393 -7 14
+-18 17 -55 15 l-47 -3 -3 -282 c-1 -156 -6 -283 -10 -283 -4 0 -28 28 -54 63
+-26 34 -127 161 -225 282 -178 220 -178 220 -221 223 -28 2 -44 -1 -47 -10z
+M16716 1654 c-14 -36 -7 -751 8 -763 9 -8 92 -11 282 -9 l269 3 3 48 3 47
+-221 0 -220 0 -10 24 c-14 39 -6 216 11 227 8 5 96 9 197 9 l183 0 -3 43 -3
+42 -192 3 c-144 2 -193 6 -194 15 -6 64 -3 205 4 215 7 9 63 12 218 12 226 0
+211 -4 211 55 0 14 0 30 -1 35 -2 19 -538 13 -545 -6z M19352 1658 c-6 -6 -12
+-15 -12 -20 0 -4 -14 -38 -31 -75 -43 -92 -73 -158 -99 -218 -12 -27 -33 -74
+-46 -102 -13 -29 -36 -79 -50 -110 -14 -32 -42 -91 -60 -132 -51 -109 -50
+-116 11 -116 56 0 62 8 114 138 l23 57 208 0 207 0 46 -100 46 -100 50 0 c61
+0 66 7 42 56 -11 22 -51 111 -91 199 -40 88 -89 196 -109 240 -21 44 -46 100
+-57 124 -10 25 -32 72 -49 105 l-30 61 -50 3 c-30 2 -55 -2 -63 -10z m86 -165
+c11 -27 37 -86 58 -133 20 -47 45 -104 55 -127 11 -23 19 -47 19 -52 0 -14
+-306 -15 -314 -2 -3 5 9 42 28 82 18 41 53 120 77 176 24 57 47 103 50 103 3
+0 15 -21 27 -47z M20122 1278 l3 -393 240 -3 c294 -3 285 -5 285 53 l0 45
+-207 2 -208 3 -5 340 c-3 187 -7 341 -8 343 -1 1 -25 2 -52 2 l-50 0 2 -392z
+M20956 1655 c-12 -33 -7 -750 6 -763 9 -9 82 -12 265 -12 l253 0 6 24 c3 13 4
+35 2 47 l-3 24 -210 5 -210 5 -5 340 -5 340 -46 3 c-36 2 -48 -1 -53 -13z
+M21824 1659 c-9 -15 -5 -762 5 -772 4 -4 129 -6 277 -5 l269 3 3 48 3 47 -224
+0 c-171 0 -226 3 -230 13 -7 20 -3 221 6 235 6 9 57 12 198 12 l190 0 -3 43
+-3 42 -195 5 -194 5 1 110 c1 61 2 113 2 118 1 4 97 7 215 7 l214 0 4 40 c2
+22 -1 45 -6 50 -14 14 -523 13 -532 -1z M22679 1661 c-2 -6 -3 -184 -1 -396
+l2 -385 43 0 c63 0 67 9 67 132 l0 108 123 0 122 -1 80 -117 80 -117 52 -2
+c29 -1 55 3 58 7 3 5 -33 63 -80 129 -81 112 -93 141 -61 141 23 0 94 70 115
+113 30 63 29 185 -2 247 -26 50 -95 108 -154 128 -50 18 -439 29 -444 13z
+m432 -123 c58 -34 74 -65 74 -147 0 -130 -53 -164 -257 -169 l-138 -4 0 170
+c0 93 3 172 8 176 4 5 66 6 137 4 119 -3 134 -6 176 -30z M23545 1660 c-3 -6
+11 -39 33 -73 21 -34 61 -98 87 -142 26 -44 76 -126 111 -181 l63 -102 3 -138
+3 -139 50 0 50 0 5 140 5 140 54 85 c30 47 63 101 75 121 11 19 54 90 94 156
+39 67 72 126 72 132 0 8 -17 11 -51 9 l-50 -3 -86 -140 c-47 -77 -101 -166
+-120 -197 -19 -32 -38 -58 -43 -58 -5 0 -27 30 -49 68 -22 37 -76 126 -119
+197 l-79 130 -51 3 c-28 2 -53 -2 -57 -8z"/>
+</g></symbol></svg>
+
+<div id="loading">
+  <svg class="logo" viewBox="0 0 2880 528"><use href="#vsgLogo"/></svg>
+  <div id="loadMsg">Loading the gallery…</div>
+</div>
+
+<!-- SHOWCASE -->
+<section id="showcase" class="hidden">
+  <div id="hint">Click or press any key to explore our stones</div>
+</section>
+
+<!-- BROWSE -->
+<section id="browse" class="hidden">
+  <div class="bar">
+    <svg class="logo" viewBox="0 0 2880 528" onclick="startShowcase()" title="Back to showcase"><use href="#vsgLogo"/></svg>
+    <input id="q" class="search" type="search" placeholder="Search stone or lot…" autocomplete="off">
+    <div class="chips" id="matChips"></div>
+    <button class="btn ghost" onclick="openSettings()">Settings</button>
+    <button class="btn ghost" onclick="toggleFullscreen()">Full screen</button>
+    <button class="btn" onclick="startShowcase()">Showcase</button>
+  </div>
+  <div class="row2">
+    <div class="chips" id="colChips"></div>
+    <label class="chip" style="cursor:pointer"><input type="checkbox" id="onlyRenders" style="accent-color:var(--gold);margin-right:.4vw">With room scenes</label>
+    <div class="count" id="count"></div>
+  </div>
+  <div id="grid"></div>
+  <div id="tray" class="hidden">
+    <span class="t" id="trayTxt"></span>
+    <button class="btn" onclick="openCompare()">Compare side by side</button>
+    <button class="btn ghost" onclick="clearCompare()">Clear</button>
+  </div>
+</section>
+
+<!-- VIEWER -->
+<section id="viewer" class="hidden">
+  <div id="stage">
+    <img class="main" id="mainImg" alt="">
+    <div id="book" class="hidden"><div></div><div></div></div>
+    <div id="spin" class="hidden"></div>
+    <button class="nav p" onclick="step(-1)" aria-label="Previous">‹</button>
+    <button class="nav n" onclick="step(1)" aria-label="Next">›</button>
+    <div id="res"></div>
+  </div>
+  <aside id="info">
+    <div class="eyebrow" id="vMat"></div>
+    <div class="nm" id="vName"></div>
+    <div class="lots" id="vLots"></div>
+    <div class="tools">
+      <button class="btn ghost" id="bBook" onclick="toggleBook()">Bookmatch</button>
+      <button class="btn ghost" id="bBookDir" onclick="toggleBookDir()">Side / Top</button>
+      <button class="btn ghost" id="bCmp" onclick="toggleCompareCurrent()">Add to compare</button>
+      <button class="btn ghost" onclick="showQR()">Take it home</button>
+      <button class="btn" style="grid-column:1/3" onclick="closeViewer()">Back to all stones</button>
+    </div>
+  </aside>
+  <div id="strip"></div>
+</section>
+
+<!-- COMPARE -->
+<section id="compare" class="hidden">
+  <div class="bar">
+    <svg class="logo" viewBox="0 0 2880 528"><use href="#vsgLogo"/></svg>
+    <div class="chips"></div>
+    <button class="btn ghost" id="cmpMode" onclick="toggleCmpMode()">Show room scenes</button>
+    <button class="btn" onclick="closeCompare()">Back</button>
+  </div>
+  <div id="cmpCols"></div>
+</section>
+
+<!-- QR -->
+<div id="qrModal" class="modal hidden" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div class="box">
+    <h3 id="qrTitle"></h3>
+    <div class="qrbox" id="qrBox"></div>
+    <p>Scan with your phone camera to open this stone on our website.</p>
+    <button class="btn" onclick="document.getElementById('qrModal').classList.add('hidden')">Close</button>
+  </div>
+</div>
+
+<!-- SETTINGS -->
+<div id="settings" class="modal hidden">
+  <div class="box">
+    <h3>Showcase settings</h3>
+    <p>Tick the stones to feature in the showcase loop. Leave everything unticked to feature the stones with the most slabs in stock automatically. Settings are saved on this computer only.</p>
+    <div class="setrow">
+      <button class="btn ghost" onclick="setAll(true)">Select all</button>
+      <button class="btn ghost" onclick="setAll(false)">Select none</button>
+      <input id="setQ" class="search" type="search" placeholder="Filter…">
+    </div>
+    <div id="setList"></div>
+    <div class="setrow">
+      <label>Slab photo <input type="number" id="setSlab" min="5" max="60"> s</label>
+      <label>Room scene <input type="number" id="setRender" min="4" max="60"> s</label>
+      <label>Room scenes per stone <input type="number" id="setPer" min="0" max="6"></label>
+      <label><input type="checkbox" id="setCards" style="accent-color:var(--gold)"> Include info cards</label>
+      <label><input type="checkbox" id="setShuffle" style="accent-color:var(--gold)"> Shuffle order</label>
+    </div>
+    <div class="setrow" style="justify-content:flex-end">
+      <button class="btn ghost" onclick="closeSettings()">Cancel</button>
+      <button class="btn" onclick="saveSettings()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+// ─────────────────────────────────────────────────────────────────────────────
+// CONFIG
+// ─────────────────────────────────────────────────────────────────────────────
+const SITE_URL = 'https://victoriastonegallery.com.au';
+const IDLE_MS = 3 * 60 * 1000;            // browse → showcase after 3 min untouched
+const REFRESH_MS = 30 * 60 * 1000;        // re-read stock + manifest every 30 min
+const FULLSCREEN_RENDER_PX = 1900;        // renders narrower than this are shown framed
+const DEFAULT_LOCATIONS = ['VSG','JRD','SUR','AMU'];
+const SETTINGS_KEY = 'vsg-showroom-v1';
+const DEFAULTS = { featured: [], slabSec: 10, renderSec: 8, perStone: 2, cards: true, shuffle: false, autoCount: 16 };
+const COLOUR_KEYWORDS = {
+  White:['calacatta','statuario','bianco','white','carrara','arabescato','super white','ariel','volakas','afyon','thassos'],
+  Grey:['grigio','grey','gray','silver','cemento','bardiglio','pietra','blue grey','cloud','fossil'],
+  Beige:['beige','cream','crema','sand','sahara','botticino','daino','bursa','lima'],
+  Black:['nero','black','marquina','absolute black','jet','ebony','portoro','cosmic black','galaxy black'],
+  Green:['verde','green','jungle','emerald','forest','ming','amazon','ubatuba'],
+  Gold:['gold','oro','dorado','yellow','giallo','imperial','autumn','honey'],
+  Brown:['brown','marrone','walnut','chocolate','rosewood','wenge','mocha','teak','noce'],
+  Pink:['rosa','pink','flamingo','rose','salmon'],
+  Red:['rosso','red','rouge','bordeaux','breccia','ruby','coral','rubino','rojo'],
+  Blue:['azul','blue','blu','aqua','ocean','sky','atlantic','bahia']
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const slugOf = n => String(n||'').toLowerCase().replace(/['‘’]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+const cap1 = s => { s = String(s||'').trim().toLowerCase(); return s ? s.replace(/\b\w/g, c => c.toUpperCase()) : ''; };
+const hi = id => `/api/showroom-image?id=${encodeURIComponent(id)}`;
+function idFromUrl(u){ const s=String(u||''); const m=s.match(/[?&]id=([^&]+)/)||s.match(/\/d\/([^/?]+)/); return m?m[1]:null; }
+function store(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+function load(k){ try{ return JSON.parse(localStorage.getItem(k) || 'null'); }catch(e){ return null; } }
+async function getJSON(url){ const r = await fetch(url, {cache:'no-cache'}); if(!r.ok) throw new Error(url+' '+r.status); return r.json(); }
+function shuffle(a){ a=a.slice(); for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
+// Image loader that resolves with the decoded element, or null after a timeout.
+function loadImg(src, timeout = 25000){
+  return new Promise(resolve => {
+    const img = new Image(); let done = false;
+    const fin = ok => { if(done) return; done = true; resolve(ok ? img : null); };
+    img.onload = () => (img.decode ? img.decode().catch(()=>{}) : Promise.resolve()).then(() => fin(true));
+    img.onerror = () => fin(false);
+    setTimeout(() => fin(false), timeout);
+    img.src = src;
+  });
+}
+
+let settings = Object.assign({}, DEFAULTS, load(SETTINGS_KEY) || {});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DATA — same sources and rules as the main site
+// ─────────────────────────────────────────────────────────────────────────────
+let STONES = [];          // varieties: {name, slug, material, colour, lots[], slabs, renders[], hero}
+let dataAt = 0;
+
+const cleanVarietyName = n => String(n||'').trim().replace(/\s+\d+\s*(?:cm|mm)$/i,'').trim();
+function normThickness(t){ const n=parseFloat(t)||0; if(!(n>0)) return 0; return n<10?Math.round(n*10):Math.round(n); }
+function thicknessFromName(n){ const m=String(n||'').trim().match(/\s+(\d+)\s*(cm|mm)$/i); if(!m) return 0; const v=parseFloat(m[1]); return /cm/i.test(m[2])?Math.round(v*10):Math.round(v); }
+function sanitiseFinish(v){ if(!v) return ''; const t=String(v).trim(); if(/^\d+$/.test(t)||t.length===1) return ''; return t.charAt(0).toUpperCase()+t.slice(1).toLowerCase(); }
+
+function parseRows(rows, locations){
+  let h = -1, c = {};
+  for(let i=0;i<Math.min(10,rows.length);i++){
+    const r = (rows[i]||[]).map(x => String(x||'').trim().toUpperCase());
+    if(r.some(x => x==='MATERIAL' || x==='BLOCK')){
+      h = i;
+      r.forEach((x,idx) => {
+        if(x==='LOCATION') c.location=idx;
+        if(x==='MATERIAL') c.material=idx;
+        if(x==='CATEGORY') c.category=idx;
+        if(x==='BLOCK') c.block=idx;
+        if(x==='LOT #'||x==='LOT#'||x==='LOT') c.lot=idx;
+        if(x==='SELL WIDTH'||x==='WIDTH') c.width=idx;
+        if(x==='SELL HEIGHT'||x==='HEIGHT') c.height=idx;
+        if(x==='THICKNESS') c.thickness=idx;
+        if(x==='FINISHING'||x==='FININSHING') c.finishing=idx;
+        if(x==='STATUS') c.status=idx;
+      });
+      break;
+    }
+  }
+  const d = {material:0,category:1,width:4,height:5,lot:6,block:8,thickness:9,finishing:10};
+  for(const k in d) if(c[k]===undefined) c[k]=d[k];
+  const groups = {}, order = [];
+  for(let i=h+1;i<rows.length;i++){
+    const r = rows[i]; if(!r || !r[c.material]) continue;
+    const raw = String(r[c.material]||'').trim(); if(!raw) continue;
+    if(c.location!==undefined){ const loc=String(r[c.location]||'').trim(); if(loc && !locations.includes(loc)) continue; }
+    const status = c.status!==undefined ? String(r[c.status]||'').toUpperCase().trim() : '';
+    if(status && status!=='AVAILABLE') continue;            // showroom: in-stock slabs only
+    const name = cleanVarietyName(raw) || raw;
+    const lot = String(r[c.lot]||'').trim(), block = String(r[c.block]||'').trim();
+    const finishing = sanitiseFinish(String(r[c.finishing]||'').trim());
+    const th = normThickness(r[c.thickness]) || thicknessFromName(raw);
+    const key = lot+'||'+name+'||'+finishing+'||'+th;
+    if(!groups[key]){
+      groups[key] = { name, category: cap1(r[c.category]), lot: lot||block, finishing, thickness: th?th+'mm':'', w:0, h:0, qty:0 };
+      order.push(key);
+    }
+    const g = groups[key];
+    const w = parseFloat(r[c.width]), hh = parseFloat(r[c.height]);
+    if(!isNaN(w) && w>g.w) g.w=w; if(!isNaN(hh) && hh>g.h) g.h=hh;
+    g.qty++;
+  }
+  return order.map(k => groups[k]);
+}
+
+async function loadData(){
+  const [rowsRes, cfg, drive, cdn, colours] = await Promise.all([
+    getJSON('/api/stock-rows'),
+    getJSON('/api/config').catch(() => ({})),
+    getJSON('/api/file?name=image-manifest.json').catch(() => null),
+    getJSON('/image-manifest-cdn.json').catch(() => null),
+    getJSON('/api/file?name=colour-cache.json').catch(() => ({})),
+  ]);
+  const locations = (cfg && cfg.enabledLocations) || DEFAULT_LOCATIONS;
+  const hidden = new Set(((cfg && cfg.hiddenLots) || []).map(String));
+  const dm = (drive && drive.manifest) || {};
+  const cm = (cdn && cdn.manifest) || {};
+  const lots = parseRows(rowsRes.rows || [], locations).filter(l => !hidden.has(String(l.lot)));
+
+  const byName = new Map();
+  for(const l of lots){
+    const d = dm[l.lot] || {}, t = cm[l.lot] || {};
+    l.slabId = idFromUrl(d.slab);
+    l.slabThumb = t.slab || null;
+    l.renderIds = (d.projects || []).map(idFromUrl).filter(Boolean);
+    l.renderThumbs = t.projects || [];
+    if(!byName.has(l.name)) byName.set(l.name, []);
+    byName.get(l.name).push(l);
+  }
+
+  const out = [];
+  for(const [name, ls] of byName){
+    const withSlab = ls.filter(l => l.slabId).sort((a,b) => b.qty - a.qty);
+    if(!withSlab.length) continue;                         // nothing to show without a photo
+    const renderLot = ls.slice().sort((a,b) => b.renderIds.length - a.renderIds.length || b.qty - a.qty)[0];
+    const renders = renderLot.renderIds.map((id,i) => ({ id, thumb: renderLot.renderThumbs[i] || null }));
+    const material = (ls.find(l => l.category) || {}).category || '';
+    const tally = {};
+    for(const l of ls){ const col = colours[l.lot]; if(col) tally[col] = (tally[col]||0) + l.qty; }
+    let colour = Object.keys(tally).sort((a,b) => tally[b]-tally[a])[0] || null;
+    if(!colour){ const n=name.toLowerCase(); for(const [fam,kw] of Object.entries(COLOUR_KEYWORDS)){ if(kw.some(k=>n.includes(k))){ colour=fam; break; } } }
+    out.push({
+      name, slug: slugOf(name), material, colour,
+      lots: ls.sort((a,b) => b.qty - a.qty),
+      slabs: ls.reduce((s,l) => s + l.qty, 0),
+      hero: withSlab[0], renders,
+    });
+  }
+  out.sort((a,b) => a.name.localeCompare(b.name));
+  STONES = out;
+  dataAt = Date.now();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MODE SWITCHING + IDLE
+// ─────────────────────────────────────────────────────────────────────────────
+let mode = 'loading';
+function show(id){ ['showcase','browse','viewer','compare'].forEach(s => $(s).classList.toggle('hidden', s!==id)); }
+let idleTimer = null;
+function poke(){ clearTimeout(idleTimer); if(mode!=='showcase') idleTimer = setTimeout(() => { closeModals(); startShowcase(); }, IDLE_MS); }
+['pointerdown','pointermove','keydown','wheel','touchstart'].forEach(ev => document.addEventListener(ev, poke, {passive:true}));
+function closeModals(){ $('qrModal').classList.add('hidden'); $('settings').classList.add('hidden'); }
+
+function toggleFullscreen(){
+  if(!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(()=>{});
+  else document.exitFullscreen?.();
+}
+// Keep the laptop from sleeping while the page is up.
+let wakeLock = null;
+async function keepAwake(){ try{ if('wakeLock' in navigator && document.visibilityState==='visible') wakeLock = await navigator.wakeLock.request('screen'); }catch(e){} }
+document.addEventListener('visibilitychange', keepAwake);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SHOWCASE
+// ─────────────────────────────────────────────────────────────────────────────
+let runId = 0;              // bumping this stops a running loop
+let current = null;         // current scene element
+let sceneNo = 0;
+
+function featuredStones(){
+  let list;
+  if(settings.featured && settings.featured.length){
+    const want = new Set(settings.featured);
+    list = STONES.filter(s => want.has(s.name));
+  }else{
+    list = STONES.filter(s => s.renders.length).sort((a,b) => b.slabs - a.slabs).slice(0, settings.autoCount);
+  }
+  return settings.shuffle ? shuffle(list) : list;
+}
+
+function buildPlaylist(){
+  const pl = [];
+  if(settings.cards) pl.push({type:'card', kind:'intro', dur:7});
+  const list = featuredStones();
+  const cardKinds = ['quarries','finishes','qr'];
+  list.forEach((s, i) => {
+    pl.push({type:'slab', stone:s, src:hi(s.hero.slabId), dur:settings.slabSec});
+    s.renders.slice(0, settings.perStone).forEach(r => pl.push({type:'render', stone:s, src:hi(r.id), dur:settings.renderSec}));
+    if(settings.cards && (i+1) % 4 === 0 && i < list.length-1) pl.push({type:'card', kind: cardKinds[((i+1)/4 - 1) % cardKinds.length], dur:7});
+  });
+  if(settings.cards) pl.push({type:'card', kind:'qr', dur:10});
+  return pl;
+}
+
+function logoSVG(cls=''){ return `<svg class="logo ${cls}" viewBox="0 0 2880 528"><use href="#vsgLogo"/></svg>`; }
+function qrSVG(text, cell=6){
+  try{ const q = qrcode(0,'M'); q.addData(text); q.make(); return q.createSvgTag({cellSize:cell, margin:0, scalable:true}); }
+  catch(e){ return ''; }
+}
+
+function cardEl(kind){
+  const el = document.createElement('div');
+  el.className = 'scene';
+  const bgSrc = (STONES.find(s=>s.hero && s.hero.slabThumb)||{}).hero?.slabThumb;
+  if(bgSrc){ const b=new Image(); b.className='blur'; b.src=bgSrc; el.append(b); }
+  const c = document.createElement('div');
+  let html = '';
+  if(kind==='intro'){
+    c.className='card'; c.style.setProperty('--lw','40vw');
+    html = `${logoSVG()}<div class="eyebrow">Marble &nbsp;·&nbsp; Quartzite &nbsp;·&nbsp; Dolomite &nbsp;·&nbsp; Granite</div>`;
+  }else if(kind==='quarries'){
+    c.className='card'; c.style.setProperty('--lw','14vw');
+    html = `<h2>Sourced from quarries around the world</h2><div class="eyebrow">Ask our team about any stone you see</div>`;
+  }else if(kind==='finishes'){
+    c.className='card'; c.style.setProperty('--lw','14vw');
+    html = `<h2>Choose the finish that suits your space</h2><div class="eyebrow">Polished &nbsp;·&nbsp; Honed &nbsp;·&nbsp; Leathered</div>`;
+  }else{
+    c.className='card split'; c.style.setProperty('--lw','28vw');
+    html = `<div class="col">${logoSVG()}<h2 style="margin-top:3vh">Love what you see?</h2>
+      <div class="sub">Ask our team to show you what we have in stock</div>
+      <div class="sub" style="color:var(--stone-dim)">Take the full range home — scan to browse on your phone</div></div>
+      <div><div class="qrbox">${qrSVG(SITE_URL)}</div><div class="qrlabel">Scan to browse our full range</div></div>`;
+  }
+  c.innerHTML = html;
+  el.append(c);
+  return el;
+}
+
+function kenBurns(img, secs, i){
+  // Slow drift; direction alternates so nothing sits in one place on the panel.
+  const dirs = [[-2,-1.5,2,1.5],[2,1,-2,-1],[-2,1.5,2,-1.5],[2,-1,-2,1]];
+  const [x0,y0,x1,y1] = dirs[i % 4];
+  img.animate([
+    {transform:`scale(1.06) translate(${x0}%,${y0}%)`},
+    {transform:`scale(1.12) translate(${x1}%,${y1}%)`}
+  ], {duration:(secs+2)*1000, easing:'ease-in-out', fill:'forwards'});
+}
+
+function titleEl(s, side, big){
+  const t = document.createElement('div');
+  if(big){
+    t.className = 'title' + (side==='r'?' r':'');
+    t.innerHTML = `<div class="rule"></div><div class="eyebrow">${esc(s.material||'Natural stone')}</div><div class="nm">${esc(s.name)}</div>`;
+  }else{
+    t.className = 'cap';
+    t.innerHTML = `<div class="eyebrow">${esc(s.material||'')}</div><div class="nm">${esc(s.name)}</div>`;
+  }
+  return t;
+}
+
+function stoneSceneEl(sc, img, i){
+  const el = document.createElement('div');
+  el.className = 'scene';
+  const side = i % 2 ? 'r' : 'l';
+  if(sc.type==='slab'){
+    // Slab photos are shot on the rack: zoom in so the stone fills the frame.
+    img.className='kb'; img.style.transformOrigin='50% 46%';
+    el.append(img);
+    img.animate([{transform:'scale(1.28) translate(-1.5%,0)'},{transform:'scale(1.38) translate(1.5%,-1%)'}],
+      {duration:(sc.dur+2)*1000, easing:'ease-in-out', fill:'forwards'});
+    el.append(titleEl(sc.stone, side, true));
+  }else if(img.naturalWidth >= FULLSCREEN_RENDER_PX){
+    img.className='kb'; el.append(img); kenBurns(img, sc.dur, i);
+    el.append(titleEl(sc.stone, side, false));
+  }else{
+    // 1K renders: show framed at a size they can hold, over a blurred copy.
+    const bg = img.cloneNode(); bg.className='blur'; el.append(bg); kenBurns(bg, sc.dur, i);
+    const imgRight = side==='l';
+    const fr = document.createElement('div'); fr.className = 'frame ' + (imgRight?'r':'l'); fr.append(img); el.append(fr);
+    const sd = document.createElement('div'); sd.className = 'side ' + (imgRight?'l':'r');
+    sd.innerHTML = `<div class="rule"></div><div class="eyebrow">${esc(sc.stone.material||'')}</div><div class="nm">${esc(sc.stone.name)}</div>`;
+    el.append(sd);
+  }
+  return el;
+}
+
+async function startShowcase(){
+  closeModals();
+  mode = 'showcase'; show('showcase'); clearTimeout(idleTimer);
+  keepAwake();
+  const my = ++runId;
+  while(my === runId){
+    if(Date.now() - dataAt > REFRESH_MS){ try{ await loadData(); }catch(e){ console.warn('Refresh failed', e); } }
+    const pl = buildPlaylist();
+    if(!pl.length){ await sleep(5000); continue; }
+    // Preload one scene ahead so transitions never wait on the network.
+    let next = preload(pl[0]);
+    for(let k=0; k<pl.length && my===runId; k++){
+      const sc = pl[k];
+      const img = await next;
+      next = k+1 < pl.length ? preload(pl[k+1]) : null;
+      if(my !== runId) return;
+      if(sc.type!=='card' && !img) continue;               // image failed — skip it
+      const el = sc.type==='card' ? cardEl(sc.kind) : stoneSceneEl(sc, img, sceneNo);
+      sceneNo++;
+      $('showcase').insertBefore(el, $('hint'));
+      void el.offsetWidth; el.classList.add('on');
+      const prev = current; current = el;
+      if(prev){ prev.classList.remove('on'); setTimeout(() => prev.remove(), 1600); }
+      $('hint').classList.toggle('show', sc.type==='card');
+      const txt = el.querySelector('.title,.cap'); if(txt) setTimeout(() => txt.classList.add('show'), 1200);
+      const t0 = Date.now();
+      while(my===runId && Date.now()-t0 < sc.dur*1000){
+        if(txt && Date.now()-t0 > sc.dur*1000-1800) txt.classList.remove('show');
+        await sleep(200);
+      }
+    }
+  }
+}
+function preload(sc){ return sc.type==='card' ? Promise.resolve(null) : loadImg(sc.src); }
+function stopShowcase(){ runId++; if(current){ const c=current; current=null; c.classList.remove('on'); setTimeout(()=>c.remove(),1500); } }
+
+// Any click or key in the showcase opens browse mode.
+$('showcase').addEventListener('pointerdown', () => openBrowse());
+document.addEventListener('keydown', e => {
+  if(mode==='showcase'){ if(e.key==='f'||e.key==='F') toggleFullscreen(); else openBrowse(); return; }
+  if(!$('settings').classList.contains('hidden') || document.activeElement?.tagName==='INPUT') { if(e.key==='Escape') closeModals(); return; }
+  if(mode==='viewer'){
+    if(e.key==='ArrowRight') step(1); else if(e.key==='ArrowLeft') step(-1);
+    else if(e.key==='Escape') closeViewer(); else if(e.key==='b'||e.key==='B') toggleBook();
+  }else if(mode==='compare' && e.key==='Escape') closeCompare();
+  else if(mode==='browse' && e.key==='Escape') startShowcase();
+  if(e.key==='f'||e.key==='F') toggleFullscreen();
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BROWSE
+// ─────────────────────────────────────────────────────────────────────────────
+let fMat = 'All', fCol = 'All';
+let compareSet = [];
+
+function openBrowse(){
+  stopShowcase();
+  mode = 'browse'; show('browse'); poke();
+  buildChips(); renderGrid();
+}
+function buildChips(){
+  const mats = ['All', ...[...new Set(STONES.map(s=>s.material).filter(Boolean))].sort()];
+  $('matChips').innerHTML = mats.map(m => `<button class="chip ${m===fMat?'on':''}" data-m="${esc(m)}">${esc(m)}</button>`).join('');
+  const cols = ['All', ...Object.keys(COLOUR_KEYWORDS).filter(c => STONES.some(s=>s.colour===c))];
+  $('colChips').innerHTML = cols.map(c => `<button class="chip ${c===fCol?'on':''}" data-c="${esc(c)}">${c==='All'?'Any colour':esc(c)}</button>`).join('');
+}
+$('matChips').addEventListener('click', e => { const b=e.target.closest('[data-m]'); if(!b) return; fMat=b.dataset.m; buildChips(); renderGrid(); });
+$('colChips').addEventListener('click', e => { const b=e.target.closest('[data-c]'); if(!b) return; fCol=b.dataset.c; buildChips(); renderGrid(); });
+$('q').addEventListener('input', () => renderGrid());
+$('onlyRenders').addEventListener('change', () => renderGrid());
+
+function filtered(){
+  const q = $('q').value.trim().toLowerCase();
+  return STONES.filter(s =>
+    (fMat==='All' || s.material===fMat) &&
+    (fCol==='All' || s.colour===fCol) &&
+    (!$('onlyRenders').checked || s.renders.length) &&
+    (!q || s.name.toLowerCase().includes(q) || s.lots.some(l => String(l.lot).toLowerCase().includes(q)) || (s.material||'').toLowerCase().includes(q))
+  );
+}
+function renderGrid(){
+  const list = filtered();
+  $('count').textContent = `${list.length} stone${list.length===1?'':'s'}`;
+  if(!list.length){ $('grid').innerHTML = '<div class="empty">No stones match — try clearing a filter</div>'; return; }
+  $('grid').innerHTML = list.map(s => {
+    const th = s.hero.slabThumb || hi(s.hero.slabId);
+    const on = compareSet.includes(s.name);
+    return `<div class="tile" data-n="${esc(s.name)}">
+      <div class="ph" style="background-image:url('${esc(th)}')"></div>
+      <button class="cmp ${on?'on':''}" data-cmp="${esc(s.name)}" title="Add to compare">${on?'✓':'+'}</button>
+      ${s.renders.length?`<div class="badge">${s.renders.length} scene${s.renders.length===1?'':'s'}</div>`:''}
+      <div class="meta"><div class="nm">${esc(s.name)}</div><div class="sm">${esc(s.material||'')} · ${s.slabs} slab${s.slabs===1?'':'s'}</div></div>
+    </div>`;
+  }).join('');
+}
+$('grid').addEventListener('click', e => {
+  const c = e.target.closest('[data-cmp]');
+  if(c){ e.stopPropagation(); toggleCompare(c.dataset.cmp); return; }
+  const t = e.target.closest('.tile'); if(t) openViewer(t.dataset.n);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VIEWER
+// ─────────────────────────────────────────────────────────────────────────────
+let vStone = null, vMedia = [], vIdx = 0, bookOn = false, loadToken = 0;
+
+function openViewer(name){
+  vStone = STONES.find(s => s.name===name); if(!vStone) return;
+  mode = 'viewer'; show('viewer'); poke();
+  vMedia = [];
+  vStone.lots.filter(l => l.slabId).forEach(l => vMedia.push({kind:'slab', id:l.slabId, thumb:l.slabThumb, lot:l}));
+  vStone.renders.forEach(r => vMedia.push({kind:'scene', id:r.id, thumb:r.thumb}));
+  $('vName').textContent = vStone.name;
+  $('vMat').textContent = vStone.material || '';
+  $('vLots').innerHTML = vStone.lots.map(l => `<div class="lot" data-lot="${esc(l.lot)}">
+      <b>Lot # ${esc(l.lot)}</b><span>${l.qty} slab${l.qty==1?'':'s'}</span>
+      <span class="k">${esc([l.finishing, l.thickness].filter(Boolean).join(' · ') || '—')}</span>
+      <span class="k">${l.w&&l.h?`${Math.round(l.w*10)} × ${Math.round(l.h*10)} mm`:''}</span></div>`).join('');
+  $('strip').innerHTML = vMedia.map((m,i) => `<div class="th" data-i="${i}" style="background-image:url('${esc(m.thumb || hi(m.id))}')"><em>${m.kind==='slab'?'Lot '+esc(m.lot.lot):'Scene'}</em></div>`).join('');
+  bookOn = false; updateCmpBtn();
+  showMedia(0);
+}
+$('strip').addEventListener('click', e => { const t=e.target.closest('[data-i]'); if(t) showMedia(+t.dataset.i); });
+$('vLots').addEventListener('click', e => { const r=e.target.closest('[data-lot]'); if(!r) return; const i=vMedia.findIndex(m=>m.kind==='slab'&&String(m.lot.lot)===r.dataset.lot); if(i>=0) showMedia(i); });
+function step(d){ if(vMedia.length) showMedia((vIdx + d + vMedia.length) % vMedia.length); }
+
+async function showMedia(i){
+  vIdx = i; const m = vMedia[i]; const tok = ++loadToken;
+  [...$('strip').children].forEach((t,k) => t.classList.toggle('on', k===i));
+  [...$('vLots').children].forEach(r => r.classList.toggle('on', m.kind==='slab' && r.dataset.lot===String(m.lot.lot)));
+  $('strip').children[i]?.scrollIntoView({inline:'center', block:'nearest', behavior:'smooth'});
+  unzoom();
+  const main = $('mainImg');
+  // Thumbnail first so there is never a blank screen, then the full-res original.
+  if(m.thumb){ main.src = m.thumb; main.style.opacity = 1; }
+  else main.style.opacity = .2;
+  $('spin').classList.remove('hidden'); $('res').textContent = '';
+  if(bookOn) applyBook(m.thumb || hi(m.id));
+  $('bBook').disabled = m.kind!=='slab'; $('bBook').style.opacity = m.kind==='slab'?1:.35;
+  if(m.kind!=='slab' && bookOn) toggleBook();
+  const img = await loadImg(hi(m.id), 40000);
+  if(tok !== loadToken) return;
+  $('spin').classList.add('hidden');
+  if(img){ main.src = img.src; main.style.opacity = 1; $('res').textContent = `${img.naturalWidth} × ${img.naturalHeight}`; if(bookOn) applyBook(img.src); }
+}
+
+// Click to zoom into the veining; move the pointer to pan.
+const stage = $('stage');
+function unzoom(){ stage.classList.remove('zoom'); $('mainImg').style.transform=''; }
+stage.addEventListener('click', e => {
+  if(e.target.closest('.nav') || bookOn) return;
+  const main = $('mainImg');
+  if(stage.classList.contains('zoom')){ unzoom(); return; }
+  stage.classList.add('zoom'); panTo(e); main.style.transform = 'scale(2.6)';
+});
+stage.addEventListener('pointermove', e => { if(stage.classList.contains('zoom')) panTo(e); });
+function panTo(e){ const r = stage.getBoundingClientRect(); $('mainImg').style.transformOrigin = `${((e.clientX-r.left)/r.width*100).toFixed(1)}% ${((e.clientY-r.top)/r.height*100).toFixed(1)}%`; }
+
+// Bookmatch preview: the slab next to its mirror image.
+function applyBook(src){ [...$('book').children].forEach(d => d.style.backgroundImage = `url('${src}')`); }
+function toggleBook(){
+  const m = vMedia[vIdx]; if(!bookOn && (!m || m.kind!=='slab')) return;
+  bookOn = !bookOn; unzoom();
+  $('book').classList.toggle('hidden', !bookOn); $('mainImg').style.visibility = bookOn?'hidden':'visible';
+  $('bBook').classList.toggle('on', bookOn);
+  if(bookOn) applyBook($('mainImg').src);
+}
+function toggleBookDir(){ $('book').classList.toggle('v'); if(!bookOn) toggleBook(); }
+function closeViewer(){ if(bookOn) toggleBook(); mode='browse'; show('browse'); renderGrid(); poke(); }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// COMPARE
+// ─────────────────────────────────────────────────────────────────────────────
+let cmpScenes = false;
+function toggleCompare(name){
+  const i = compareSet.indexOf(name);
+  if(i>=0) compareSet.splice(i,1); else { if(compareSet.length>=3) compareSet.shift(); compareSet.push(name); }
+  $('tray').classList.toggle('hidden', !compareSet.length);
+  $('trayTxt').textContent = compareSet.length ? `Compare (${compareSet.length}/3): ${compareSet.join(' · ')}` : '';
+  if(mode==='browse') renderGrid();
+  updateCmpBtn();
+}
+function toggleCompareCurrent(){ if(vStone) toggleCompare(vStone.name); }
+function updateCmpBtn(){ if(!vStone) return; const on = compareSet.includes(vStone.name); $('bCmp').textContent = on?'In compare ✓':'Add to compare'; $('bCmp').classList.toggle('on', on); }
+function clearCompare(){ compareSet = []; $('tray').classList.add('hidden'); $('trayTxt').textContent=''; updateCmpBtn(); renderGrid(); }
+function openCompare(){
+  if(!compareSet.length) return;
+  mode='compare'; show('compare'); poke(); renderCompare();
+}
+function renderCompare(){
+  const list = compareSet.map(n => STONES.find(s=>s.name===n)).filter(Boolean);
+  $('cmpMode').textContent = cmpScenes ? 'Show slabs' : 'Show room scenes';
+  $('cmpCols').innerHTML = list.map(s => {
+    const id = cmpScenes && s.renders[0] ? s.renders[0].id : s.hero.slabId;
+    const th = cmpScenes && s.renders[0] ? s.renders[0].thumb : s.hero.slabThumb;
+    return `<div class="cc ${cmpScenes && s.renders[0]?'scene-img':''}" data-id="${esc(id)}" style="background-image:url('${esc(th||hi(id))}')"><div class="lbl"><div class="eyebrow">${esc(s.material||'')}</div><div class="nm">${esc(s.name)}</div></div></div>`;
+  }).join('');
+  // Swap in the originals as they arrive.
+  [...$('cmpCols').children].forEach(async el => { const img = await loadImg(hi(el.dataset.id), 40000); if(img) el.style.backgroundImage = `url('${img.src}')`; });
+}
+function toggleCmpMode(){ cmpScenes = !cmpScenes; renderCompare(); }
+function closeCompare(){ mode='browse'; show('browse'); renderGrid(); poke(); }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// QR
+// ─────────────────────────────────────────────────────────────────────────────
+function showQR(){
+  if(!vStone) return;
+  $('qrTitle').textContent = vStone.name;
+  $('qrBox').innerHTML = qrSVG(`${SITE_URL}/?stone=${vStone.slug}`);
+  $('qrModal').classList.remove('hidden');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SETTINGS
+// ─────────────────────────────────────────────────────────────────────────────
+function openSettings(){
+  const want = new Set(settings.featured || []);
+  const list = STONES.slice().sort((a,b) => (b.renders.length>0)-(a.renders.length>0) || a.name.localeCompare(b.name));
+  $('setList').innerHTML = list.map(s => `<label data-n="${esc(s.name.toLowerCase())}"><input type="checkbox" value="${esc(s.name)}" ${want.has(s.name)?'checked':''}>
+    ${esc(s.name)} <span style="color:var(--stone-dim);font-size:.75vw">${s.renders.length?s.renders.length+' scenes':'no scenes'}</span></label>`).join('');
+  $('setSlab').value = settings.slabSec; $('setRender').value = settings.renderSec; $('setPer').value = settings.perStone;
+  $('setCards').checked = !!settings.cards; $('setShuffle').checked = !!settings.shuffle; $('setQ').value = '';
+  $('settings').classList.remove('hidden');
+}
+$('setQ').addEventListener('input', () => { const q=$('setQ').value.trim().toLowerCase(); [...$('setList').children].forEach(l => l.style.display = !q||l.dataset.n.includes(q)?'':'none'); });
+function setAll(v){ [...$('setList').querySelectorAll('input')].forEach(i => { if(i.closest('label').style.display!=='none') i.checked = v; }); }
+function closeSettings(){ $('settings').classList.add('hidden'); }
+function saveSettings(){
+  const num = (id, lo, hi, d) => { const n = parseInt($(id).value,10); return isNaN(n) ? d : Math.min(hi, Math.max(lo, n)); };
+  settings = Object.assign({}, settings, {
+    featured: [...$('setList').querySelectorAll('input:checked')].map(i => i.value),
+    slabSec: num('setSlab',5,60,DEFAULTS.slabSec), renderSec: num('setRender',4,60,DEFAULTS.renderSec),
+    perStone: num('setPer',0,6,DEFAULTS.perStone), cards: $('setCards').checked, shuffle: $('setShuffle').checked,
+  });
+  store(SETTINGS_KEY, settings);
+  closeSettings();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BOOT
+// ─────────────────────────────────────────────────────────────────────────────
+(async function boot(){
+  for(let attempt=1; ; attempt++){
+    try{ await loadData(); break; }
+    catch(e){ console.error(e); $('loadMsg').textContent = `Can't reach the stock data — retrying (${attempt})…`; await sleep(Math.min(30000, 4000*attempt)); }
+  }
+  $('loading').classList.add('hidden');
+  const p = new URLSearchParams(location.search);
+  if(p.has('browse')) openBrowse(); else startShowcase();
+})();
+</script>
+</body>
+</html>
