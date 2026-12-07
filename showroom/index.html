@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,400&family=Jost:wght@300;400;500&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <style>
 /* ═══════════════════════════════════════════════════════════════════════════
    VSG SHOWROOM — /showroom/
@@ -467,6 +467,10 @@ const REFRESH_MS = 30 * 60 * 1000;        // re-read stock + manifest every 30 m
 const FULLSCREEN_RENDER_PX = 1900;        // renders narrower than this are shown framed
 const DEFAULT_LOCATIONS = ['VSG','JRD','SUR','AMU'];
 const SETTINGS_KEY = 'vsg-showroom-v1';
+// TV mode: the LG webOS browser (or ?tv). It draws pages at around 1080p and has far
+// less memory than a laptop, so it gets the 1600 px CDN copies instead of the
+// multi-megabyte Drive originals, and the remote's Back button is wired in.
+const TV = /web0s|webos|netcast|smart-?tv/i.test(navigator.userAgent) || new URLSearchParams(location.search).has('tv');
 const DEFAULTS = { featured: [], slabSec: 10, renderSec: 8, perStone: 2, cards: true, shuffle: false, autoCount: 16 };
 const COLOUR_KEYWORDS = {
   White:['calacatta','statuario','bianco','white','carrara','arabescato','super white','ariel','volakas','afyon','thassos'],
@@ -490,6 +494,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const slugOf = n => String(n||'').toLowerCase().replace(/['‘’]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
 const cap1 = s => { s = String(s||'').trim().toLowerCase(); return s ? s.replace(/\b\w/g, c => c.toUpperCase()) : ''; };
 const hi = id => `/api/showroom-image?id=${encodeURIComponent(id)}`;
+// Best source for a big image: CDN 1600 px copy on the TV, Drive original elsewhere.
+const big = (id, full) => (TV && full) ? full : hi(id);
 function idFromUrl(u){ const s=String(u||''); const m=s.match(/[?&]id=([^&]+)/)||s.match(/\/d\/([^/?]+)/); return m?m[1]:null; }
 function store(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
 function load(k){ try{ return JSON.parse(localStorage.getItem(k) || 'null'); }catch(e){ return null; } }
@@ -588,6 +594,8 @@ async function loadData(){
     l.slabThumb = t.slab || null;
     l.renderIds = (d.projects || []).map(idFromUrl).filter(Boolean);
     l.renderThumbs = t.projects || [];
+    l.slabFull = t.slabFull || null;
+    l.renderFulls = t.projectsFull || [];
     if(!byName.has(l.name)) byName.set(l.name, []);
     byName.get(l.name).push(l);
   }
@@ -597,7 +605,7 @@ async function loadData(){
     const withSlab = ls.filter(l => l.slabId).sort((a,b) => b.qty - a.qty);
     if(!withSlab.length) continue;                         // nothing to show without a photo
     const renderLot = ls.slice().sort((a,b) => b.renderIds.length - a.renderIds.length || b.qty - a.qty)[0];
-    const renders = renderLot.renderIds.map((id,i) => ({ id, thumb: renderLot.renderThumbs[i] || null }));
+    const renders = renderLot.renderIds.map((id,i) => ({ id, thumb: renderLot.renderThumbs[i] || null, full: renderLot.renderFulls[i] || null }));
     const material = (ls.find(l => l.category) || {}).category || '';
     const tally = {};
     for(const l of ls){ const col = colours[l.lot]; if(col) tally[col] = (tally[col]||0) + l.qty; }
@@ -658,8 +666,8 @@ function buildPlaylist(){
   const list = featuredStones();
   const cardKinds = ['quarries','finishes','qr'];
   list.forEach((s, i) => {
-    pl.push({type:'slab', stone:s, src:hi(s.hero.slabId), dur:settings.slabSec});
-    s.renders.slice(0, settings.perStone).forEach(r => pl.push({type:'render', stone:s, src:hi(r.id), dur:settings.renderSec}));
+    pl.push({type:'slab', stone:s, src:big(s.hero.slabId, s.hero.slabFull), dur:settings.slabSec});
+    s.renders.slice(0, settings.perStone).forEach(r => pl.push({type:'render', stone:s, src:big(r.id, r.full), dur:settings.renderSec}));
     if(settings.cards && (i+1) % 4 === 0 && i < list.length-1) pl.push({type:'card', kind: cardKinds[((i+1)/4 - 1) % cardKinds.length], dur:7});
   });
   if(settings.cards) pl.push({type:'card', kind:'qr', dur:10});
@@ -787,6 +795,12 @@ function stopShowcase(){ runId++; if(current){ const c=current; current=null; c.
 // Any click or key in the showcase opens browse mode.
 $('showcase').addEventListener('pointerdown', () => openBrowse());
 document.addEventListener('keydown', e => {
+  if(e.keyCode===461 || e.key==='GoBack' || e.key==='BrowserBack'){
+    e.preventDefault();
+    if(!$('qrModal').classList.contains('hidden') || !$('settings').classList.contains('hidden')){ closeModals(); return; }
+    if(mode==='viewer') closeViewer(); else if(mode==='compare') closeCompare(); else if(mode==='browse') startShowcase();
+    return;
+  }
   if(mode==='showcase'){ if(e.key==='f'||e.key==='F') toggleFullscreen(); else openBrowse(); return; }
   if(!$('settings').classList.contains('hidden') || document.activeElement?.tagName==='INPUT') { if(e.key==='Escape') closeModals(); return; }
   if(mode==='viewer'){
@@ -858,8 +872,8 @@ function openViewer(name){
   vStone = STONES.find(s => s.name===name); if(!vStone) return;
   mode = 'viewer'; show('viewer'); poke();
   vMedia = [];
-  vStone.lots.filter(l => l.slabId).forEach(l => vMedia.push({kind:'slab', id:l.slabId, thumb:l.slabThumb, lot:l}));
-  vStone.renders.forEach(r => vMedia.push({kind:'scene', id:r.id, thumb:r.thumb}));
+  vStone.lots.filter(l => l.slabId).forEach(l => vMedia.push({kind:'slab', id:l.slabId, thumb:l.slabThumb, full:l.slabFull, lot:l}));
+  vStone.renders.forEach(r => vMedia.push({kind:'scene', id:r.id, thumb:r.thumb, full:r.full}));
   $('vName').textContent = vStone.name;
   $('vMat').textContent = vStone.material || '';
   $('vLots').innerHTML = vStone.lots.map(l => `<div class="lot" data-lot="${esc(l.lot)}">
@@ -888,7 +902,7 @@ async function showMedia(i){
   if(bookOn) applyBook(m.thumb || hi(m.id));
   $('bBook').disabled = m.kind!=='slab'; $('bBook').style.opacity = m.kind==='slab'?1:.35;
   if(m.kind!=='slab' && bookOn) toggleBook();
-  const img = await loadImg(hi(m.id), 40000);
+  const img = await loadImg(big(m.id, m.full), 40000);
   if(tok !== loadToken) return;
   $('spin').classList.add('hidden');
   if(img){ main.src = img.src; main.style.opacity = 1; $('res').textContent = `${img.naturalWidth} × ${img.naturalHeight}`; if(bookOn) applyBook(img.src); }
@@ -942,11 +956,12 @@ function renderCompare(){
   $('cmpMode').textContent = cmpScenes ? 'Show slabs' : 'Show room scenes';
   $('cmpCols').innerHTML = list.map(s => {
     const id = cmpScenes && s.renders[0] ? s.renders[0].id : s.hero.slabId;
+    const full = cmpScenes && s.renders[0] ? s.renders[0].full : s.hero.slabFull;
     const th = cmpScenes && s.renders[0] ? s.renders[0].thumb : s.hero.slabThumb;
-    return `<div class="cc ${cmpScenes && s.renders[0]?'scene-img':''}" data-id="${esc(id)}" style="background-image:url('${esc(th||hi(id))}')"><div class="lbl"><div class="eyebrow">${esc(s.material||'')}</div><div class="nm">${esc(s.name)}</div></div></div>`;
+    return `<div class="cc ${cmpScenes && s.renders[0]?'scene-img':''}" data-src="${esc(big(id, full))}" style="background-image:url('${esc(th||hi(id))}')"><div class="lbl"><div class="eyebrow">${esc(s.material||'')}</div><div class="nm">${esc(s.name)}</div></div></div>`;
   }).join('');
   // Swap in the originals as they arrive.
-  [...$('cmpCols').children].forEach(async el => { const img = await loadImg(hi(el.dataset.id), 40000); if(img) el.style.backgroundImage = `url('${img.src}')`; });
+  [...$('cmpCols').children].forEach(async el => { const img = await loadImg(el.dataset.src, 40000); if(img) el.style.backgroundImage = `url('${img.src}')`; });
 }
 function toggleCmpMode(){ cmpScenes = !cmpScenes; renderCompare(); }
 function closeCompare(){ mode='browse'; show('browse'); renderGrid(); poke(); }

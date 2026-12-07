@@ -93,6 +93,16 @@
     X-Robots-Tag   = "noindex, nofollow"
     Referrer-Policy = "no-referrer"
 
+# ── Showroom TV page ─────────────────────────────────────────
+# /showroom/ is the in-gallery display for the 65" OLED (showcase loop + staff
+# browsing). Not for search engines, and kept out of robots.txt for the same
+# reason as /nz/ — a Disallow line would advertise it.
+[[headers]]
+  for = "/showroom/*"
+  [headers.values]
+    X-Robots-Tag    = "noindex, nofollow"
+    Referrer-Policy = "no-referrer"
+
 # Diagnostics. tools/stock-parse-compare.html has to be same-origin with the API
 # to run, so it lives in the published site — but there is no reason to serve it
 # the rest of the time. Comment these four lines out when a comparison run is
