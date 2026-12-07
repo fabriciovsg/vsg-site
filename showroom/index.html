@@ -154,9 +154,10 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .box h3{font-family:var(--serif);font-weight:400;font-size:2vw}
 .box p{font-size:.9vw;color:var(--stone);max-width:40vw;line-height:1.5}
 #qrModal .box{align-items:center;text-align:center}
-#setList{overflow-y:auto;columns:3;column-gap:2vw;min-width:60vw;max-height:52vh;padding-right:1vw}
+#setList{overflow-y:auto;columns:2;column-gap:3vw;min-width:64vw;max-height:52vh;padding-right:1vw}
 #setList label{display:flex;gap:.6vw;align-items:center;font-size:.9vw;padding:.4vh 0;break-inside:avoid;cursor:pointer}
 #setList input{accent-color:var(--gold)}
+#setList select{background:#0b0a08;border:1px solid var(--line);color:var(--cream);font:inherit;font-size:.75vw;padding:.3vh .4vw}
 .setrow{display:flex;gap:1.5vw;align-items:center;font-size:.9vw;color:var(--stone);flex-wrap:wrap}
 .setrow input[type=number]{width:5vw;background:#0b0a08;border:1px solid var(--line);color:var(--cream);font:inherit;padding:.5vh .5vw}
 .setrow label{display:flex;gap:.5vw;align-items:center}
@@ -471,7 +472,7 @@ const SETTINGS_KEY = 'vsg-showroom-v1';
 // less memory than a laptop, so it gets the 1600 px CDN copies instead of the
 // multi-megabyte Drive originals, and the remote's Back button is wired in.
 const TV = /web0s|webos|netcast|smart-?tv/i.test(navigator.userAgent) || new URLSearchParams(location.search).has('tv');
-const DEFAULTS = { featured: [], slabSec: 10, renderSec: 8, perStone: 2, cards: true, shuffle: false, autoCount: 16 };
+const DEFAULTS = { featured: [], lots: {}, slabSec: 10, renderSec: 8, perStone: 2, cards: true, shuffle: false, autoCount: 16 };
 const COLOUR_KEYWORDS = {
   White:['calacatta','statuario','bianco','white','carrara','arabescato','super white','ariel','volakas','afyon','thassos'],
   Grey:['grigio','grey','gray','silver','cemento','bardiglio','pietra','blue grey','cloud','fossil'],
@@ -596,16 +597,20 @@ async function loadData(){
     l.renderThumbs = t.projects || [];
     l.slabFull = t.slabFull || null;
     l.renderFulls = t.projectsFull || [];
+    l.renders = l.renderIds.map((id,i) => ({ id, thumb: l.renderThumbs[i] || null, full: l.renderFulls[i] || null }));
     if(!byName.has(l.name)) byName.set(l.name, []);
     byName.get(l.name).push(l);
   }
 
   const out = [];
   for(const [name, ls] of byName){
-    const withSlab = ls.filter(l => l.slabId).sort((a,b) => b.qty - a.qty);
+    // Lots with a slab photo, one entry per lot number. Default = most room
+    // scenes, then most slabs — only a starting point; staff pick the lot to
+    // feature in Settings (the biggest lot is not necessarily the best-looking).
+    const seen = new Set();
+    const withSlab = ls.filter(l => l.slabId && !seen.has(String(l.lot)) && seen.add(String(l.lot)))
+      .sort((a,b) => b.renders.length - a.renders.length || b.qty - a.qty);
     if(!withSlab.length) continue;                         // nothing to show without a photo
-    const renderLot = ls.slice().sort((a,b) => b.renderIds.length - a.renderIds.length || b.qty - a.qty)[0];
-    const renders = renderLot.renderIds.map((id,i) => ({ id, thumb: renderLot.renderThumbs[i] || null, full: renderLot.renderFulls[i] || null }));
     const material = (ls.find(l => l.category) || {}).category || '';
     const tally = {};
     for(const l of ls){ const col = colours[l.lot]; if(col) tally[col] = (tally[col]||0) + l.qty; }
@@ -615,12 +620,26 @@ async function loadData(){
       name, slug: slugOf(name), material, colour,
       lots: ls.sort((a,b) => b.qty - a.qty),
       slabs: ls.reduce((s,l) => s + l.qty, 0),
-      hero: withSlab[0], renders,
+      photoLots: withSlab, defLot: withSlab[0], hero: withSlab[0], renders: withSlab[0].renders,
     });
   }
   out.sort((a,b) => a.name.localeCompare(b.name));
   STONES = out;
+  applyLotChoices();
   dataAt = Date.now();
+}
+
+// Point each stone at its chosen lot. A chosen lot that has sold is flagged and
+// the stone is left out of the showcase — never silently swapped for another lot.
+function applyLotChoices(){
+  const chosen = settings.lots || {};
+  for(const s of STONES){
+    const want = chosen[s.name];
+    const lot = want ? s.photoLots.find(l => String(l.lot) === String(want)) : null;
+    s.lotMissing = !!want && !lot;
+    s.hero = lot || s.defLot;
+    s.renders = s.hero.renders;
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -653,9 +672,9 @@ function featuredStones(){
   let list;
   if(settings.featured && settings.featured.length){
     const want = new Set(settings.featured);
-    list = STONES.filter(s => want.has(s.name));
+    list = STONES.filter(s => want.has(s.name) && !s.lotMissing);
   }else{
-    list = STONES.filter(s => s.renders.length).sort((a,b) => b.slabs - a.slabs).slice(0, settings.autoCount);
+    list = STONES.filter(s => s.renders.length && !s.lotMissing).sort((a,b) => b.slabs - a.slabs).slice(0, settings.autoCount);
   }
   return settings.shuffle ? shuffle(list) : list;
 }
@@ -872,15 +891,16 @@ function openViewer(name){
   vStone = STONES.find(s => s.name===name); if(!vStone) return;
   mode = 'viewer'; show('viewer'); poke();
   vMedia = [];
-  vStone.lots.filter(l => l.slabId).forEach(l => vMedia.push({kind:'slab', id:l.slabId, thumb:l.slabThumb, full:l.slabFull, lot:l}));
-  vStone.renders.forEach(r => vMedia.push({kind:'scene', id:r.id, thumb:r.thumb, full:r.full}));
+  const order = [vStone.hero, ...vStone.photoLots.filter(l => l !== vStone.hero)];
+  order.forEach(l => vMedia.push({kind:'slab', id:l.slabId, thumb:l.slabThumb, full:l.slabFull, lot:l}));
+  order.forEach(l => l.renders.forEach(r => vMedia.push({kind:'scene', id:r.id, thumb:r.thumb, full:r.full, lot:l})));
   $('vName').textContent = vStone.name;
   $('vMat').textContent = vStone.material || '';
   $('vLots').innerHTML = vStone.lots.map(l => `<div class="lot" data-lot="${esc(l.lot)}">
       <b>Lot # ${esc(l.lot)}</b><span>${l.qty} slab${l.qty==1?'':'s'}</span>
       <span class="k">${esc([l.finishing, l.thickness].filter(Boolean).join(' · ') || '—')}</span>
       <span class="k">${l.w&&l.h?`${Math.round(l.w*10)} × ${Math.round(l.h*10)} mm`:''}</span></div>`).join('');
-  $('strip').innerHTML = vMedia.map((m,i) => `<div class="th" data-i="${i}" style="background-image:url('${esc(m.thumb || hi(m.id))}')"><em>${m.kind==='slab'?'Lot '+esc(m.lot.lot):'Scene'}</em></div>`).join('');
+  $('strip').innerHTML = vMedia.map((m,i) => `<div class="th" data-i="${i}" style="background-image:url('${esc(m.thumb || hi(m.id))}')"><em>${m.kind==='slab'?'Lot '+esc(m.lot.lot):'Scene'+(vStone.photoLots.length>1?' · '+esc(m.lot.lot):'')}</em></div>`).join('');
   bookOn = false; updateCmpBtn();
   showMedia(0);
 }
@@ -982,8 +1002,15 @@ function showQR(){
 function openSettings(){
   const want = new Set(settings.featured || []);
   const list = STONES.slice().sort((a,b) => (b.renders.length>0)-(a.renders.length>0) || a.name.localeCompare(b.name));
-  $('setList').innerHTML = list.map(s => `<label data-n="${esc(s.name.toLowerCase())}"><input type="checkbox" value="${esc(s.name)}" ${want.has(s.name)?'checked':''}>
-    ${esc(s.name)} <span style="color:var(--stone-dim);font-size:.75vw">${s.renders.length?s.renders.length+' scenes':'no scenes'}</span></label>`).join('');
+  $('setList').innerHTML = list.map(s => {
+    const cur = String(s.hero.lot);
+    const sel = s.photoLots.length > 1
+      ? `<select class="lotsel" data-stone="${esc(s.name)}">${s.photoLots.map(l => `<option value="${esc(l.lot)}" ${String(l.lot)===cur?'selected':''}>Lot ${esc(l.lot)} · ${l.qty} slab${l.qty==1?'':'s'} · ${l.renders.length} scene${l.renders.length==1?'':'s'}</option>`).join('')}</select>`
+      : `<span style="color:var(--stone-dim);font-size:.75vw">Lot ${esc(cur)} · ${s.renders.length?s.renders.length+' scenes':'no scenes'}</span>`;
+    const warn = s.lotMissing ? `<span style="color:#d0705a;font-size:.72vw">chosen lot ${esc(settings.lots[s.name])} sold</span>` : '';
+    return `<label data-n="${esc(s.name.toLowerCase())}"><input type="checkbox" value="${esc(s.name)}" ${want.has(s.name)?'checked':''}>
+      <span style="flex:1">${esc(s.name)}</span>${sel}${warn}</label>`;
+  }).join('');
   $('setSlab').value = settings.slabSec; $('setRender').value = settings.renderSec; $('setPer').value = settings.perStone;
   $('setCards').checked = !!settings.cards; $('setShuffle').checked = !!settings.shuffle; $('setQ').value = '';
   $('settings').classList.remove('hidden');
@@ -995,11 +1022,22 @@ function saveSettings(){
   const num = (id, lo, hi, d) => { const n = parseInt($(id).value,10); return isNaN(n) ? d : Math.min(hi, Math.max(lo, n)); };
   settings = Object.assign({}, settings, {
     featured: [...$('setList').querySelectorAll('input:checked')].map(i => i.value),
+    lots: (() => {
+      // Only remember a lot someone actually chose; untouched stones keep following the default.
+      const out = Object.assign({}, settings.lots || {});
+      [...$('setList').querySelectorAll('select.lotsel')].forEach(x => {
+        const st = STONES.find(z => z.name===x.dataset.stone);
+        if(out[x.dataset.stone] || (st && x.value !== String(st.defLot.lot))) out[x.dataset.stone] = x.value;
+      });
+      return out;
+    })(),
     slabSec: num('setSlab',5,60,DEFAULTS.slabSec), renderSec: num('setRender',4,60,DEFAULTS.renderSec),
     perStone: num('setPer',0,6,DEFAULTS.perStone), cards: $('setCards').checked, shuffle: $('setShuffle').checked,
   });
   store(SETTINGS_KEY, settings);
+  applyLotChoices();
   closeSettings();
+  if(mode==='browse') renderGrid();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

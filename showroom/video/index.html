@@ -62,6 +62,13 @@ section:last-child{border-right:0}
 .sel .ctl{display:flex;gap:4px}
 .sel .ctl button{width:26px;height:26px;border:1px solid var(--line);color:var(--stone);border-radius:2px}
 .sel .ctl button:hover{border-color:var(--gold);color:var(--gold-l)}
+.lots{display:flex;flex-direction:column;gap:4px;padding-left:36px}
+.lt{display:grid;grid-template-columns:54px 1fr;gap:10px;align-items:center;padding:4px;border:1px solid var(--line);border-radius:2px;cursor:pointer;opacity:.6}
+.lt:hover{opacity:.9}
+.lt.on{border-color:var(--gold);opacity:1;background:rgba(184,150,60,.08)}
+.lt .th{width:54px;height:36px;background:#000 center/cover no-repeat}
+.lt b{font-weight:500;color:var(--gold-l);font-size:12px;margin-right:8px}
+.lt span{font-size:11.5px;color:var(--stone)}
 .scenes{display:flex;gap:6px;flex-wrap:wrap;padding-left:36px}
 .sc{width:78px;height:46px;background:#000 center/cover no-repeat;border:2px solid transparent;opacity:.4;cursor:pointer;position:relative}
 .sc.on{border-color:var(--gold);opacity:1}
@@ -305,7 +312,7 @@ c0 93 3 172 8 176 4 5 66 6 137 4 119 -3 134 -6 176 -30z M23545 1660 c-3 -6
       </div>
       <div class="row">
         <button class="btn ghost" onclick="clearList()">Clear list</button>
-        <span class="note">Click a stone to preview its slab framing. Tick the room scenes to include.</span>
+        <span class="note">For each stone, pick the lot to feature, tick its room scenes, and click it to check the slab framing.</span>
       </div>
     </div>
     <div class="list" id="sel"></div>
@@ -400,7 +407,7 @@ function parseRows(rows, locations){
     const name=cleanVarietyName(raw)||raw, lot=String(r[c.lot]||'').trim()||String(r[c.block]||'').trim();
     const fin=sanitiseFinish(String(r[c.finishing]||'').trim()), th=normThickness(r[c.thickness])||thicknessFromName(raw);
     const key=lot+'||'+name+'||'+fin+'||'+th;
-    if(!groups[key]){ groups[key]={name,category:cap1(r[c.category]),lot,qty:0}; order.push(key); }
+    if(!groups[key]){ groups[key]={name,category:cap1(r[c.category]),lot,finishing:fin,qty:0}; order.push(key); }
     groups[key].qty++;
   }
   return order.map(k=>groups[k]);
@@ -424,11 +431,21 @@ async function loadData(){
   }
   const out=[];
   for(const [name, ls] of groups){
-    const withSlab=ls.filter(l=>l.slabId).sort((a,b)=>b.qty-a.qty);
-    if(!withSlab.length) continue;
-    const rl=ls.slice().sort((a,b)=>b.renderIds.length-a.renderIds.length||b.qty-a.qty)[0];
+    // One entry per lot number (a lot can appear under several finishes/thicknesses).
+    const lotMap=new Map();
+    for(const l of ls){
+      if(!l.slabId) continue;
+      const k=String(l.lot), e=lotMap.get(k);
+      if(e){ e.qty+=l.qty; if(l.finishing && !e.finishes.includes(l.finishing)) e.finishes.push(l.finishing); continue; }
+      lotMap.set(k,{ lot:k, qty:l.qty, finishes:l.finishing?[l.finishing]:[], slabId:l.slabId, slabThumb:l.slabThumb,
+        renders:l.renderIds.map((id,i)=>({id, thumb:l.renderThumbs[i]||null})) });
+    }
+    // Default = most room scenes, then most slabs. Only a starting point — the lot
+    // to feature is picked per stone, because the biggest lot isn't always the best-looking.
+    const photoLots=[...lotMap.values()].sort((a,b)=>b.renders.length-a.renders.length||b.qty-a.qty);
+    if(!photoLots.length) continue;
     out.push({ name, material:(ls.find(l=>l.category)||{}).category||'', slabs:ls.reduce((s,l)=>s+l.qty,0),
-      hero:withSlab[0], renders:rl.renderIds.map((id,i)=>({id, thumb:rl.renderThumbs[i]||null})) });
+      photoLots, defLot:photoLots[0], hero:photoLots[0], renders:photoLots[0].renders });
   }
   out.sort((a,b)=>a.name.localeCompare(b.name));
   STONES=out; byName=new Map(out.map(s=>[s.name,s]));
@@ -440,12 +457,21 @@ async function loadData(){
 // ─────────────────────────────────────────────────────────────────────────────
 let state = Object.assign({ list:[], opts:{} }, load(STATE_KEY)||{});
 state.opts = Object.assign({}, OPT_DEFAULTS, state.opts||{});
+// Older or hand-edited saved lists may lack fields — fill in safe defaults.
+function normalise(st){ st.list=(st.list||[]).filter(x=>x&&x.name).map(x=>Object.assign({renders:[], zoom:DEF_ZOOM, fy:DEF_FY}, x, {renders:Array.isArray(x.renders)?x.renders:[]})); return st; }
+normalise(state);
 let curIdx = -1;
 function save(){ store(STATE_KEY, state); updateSummary(); }
+// The lot a list item uses: the one chosen, or null if that lot has sold.
+function lotOf(x){
+  const s=byName.get(x.name); if(!s) return null;
+  if(x.lot==null) return s.defLot;                       // lists saved before lots could be picked
+  return s.photoLots.find(l=>l.lot===String(x.lot)) || null;
+}
 
 function addStone(name){
   const s = byName.get(name); if(!s || state.list.some(x=>x.name===name)) return;
-  state.list.push({ name, renders: s.renders.slice(0,2).map(r=>r.id), zoom:DEF_ZOOM, fy:DEF_FY });
+  state.list.push({ name, lot:s.defLot.lot, renders: s.defLot.renders.slice(0,2).map(r=>r.id), zoom:DEF_ZOOM, fy:DEF_FY });
   curIdx = state.list.length-1; save(); renderAll(); renderSel(); previewStill();
 }
 function move(i,d){ const j=i+d; if(j<0||j>=state.list.length) return; [state.list[i],state.list[j]]=[state.list[j],state.list[i]]; curIdx=j; save(); renderSel(); }
@@ -466,10 +492,10 @@ $('onlyScenes').addEventListener('change',()=>renderAll());
 function renderAll(){
   const q=$('q').value.trim().toLowerCase(), only=$('onlyScenes').checked;
   const inList=new Set(state.list.map(x=>x.name));
-  const list=STONES.filter(s=>(fMat==='All'||s.material===fMat)&&(!only||s.renders.length)&&(!q||s.name.toLowerCase().includes(q)));
+  const list=STONES.filter(s=>(fMat==='All'||s.material===fMat)&&(!only||s.photoLots.some(l=>l.renders.length))&&(!q||s.name.toLowerCase().includes(q)));
   $('all').innerHTML = list.length ? list.map(s=>`<div class="it ${inList.has(s.name)?'added':''}">
       <div class="th" style="background-image:url('${esc(s.hero.slabThumb||hi(s.hero.slabId))}')"></div>
-      <div><div class="nm">${esc(s.name)}</div><div class="sm">${esc(s.material)} · ${s.slabs} slabs · ${s.renders.length} scene${s.renders.length===1?'':'s'}</div></div>
+      <div><div class="nm">${esc(s.name)}</div><div class="sm">${esc(s.material)} · ${s.slabs} slabs · ${s.photoLots.length} lot${s.photoLots.length===1?'':'s'} · ${s.photoLots.reduce((n,l)=>n+l.renders.length,0)} scenes</div></div>
       ${inList.has(s.name)?'<span class="note">Added</span>':`<button class="btn" data-add="${esc(s.name)}">Add</button>`}</div>`).join('')
     : '<div class="empty">No stones match</div>';
 }
@@ -482,16 +508,23 @@ function renderSel(){
   $('selCount').textContent = state.list.length ? `(${state.list.length})` : '';
   if(!state.list.length){ $('sel').innerHTML='<div class="empty">Add stones from the list on the left</div>'; updateSummary(); return; }
   $('sel').innerHTML = state.list.map((x,i)=>{
-    const s=byName.get(x.name);
-    if(!s) return `<div class="sel"><div class="top"><div class="no">${i+1}</div><div></div><div><div class="nm" style="font:400 17px var(--serif)">${esc(x.name)}</div></div>
-      <div class="ctl"><button data-rm="${i}" title="Remove">✕</button></div></div><div class="warn">No longer in stock — it will be skipped.</div></div>`;
-    const scenes=s.renders.map((r,k)=>{ const n=x.renders.indexOf(r.id); return `<div class="sc ${n>=0?'on':''}" data-i="${i}" data-r="${esc(r.id)}" style="background-image:url('${esc(r.thumb||hi(r.id))}')">${n>=0?`<b>${n+1}</b>`:''}</div>`; }).join('');
+    const s=byName.get(x.name), L=lotOf(x);
+    const ctl=`<div class="ctl"><button data-up="${i}" title="Move up">↑</button><button data-dn="${i}" title="Move down">↓</button><button data-rm="${i}" title="Remove">✕</button></div>`;
+    if(!s) return `<div class="sel"><div class="top"><div class="no">${i+1}</div><div></div><div><div style="font:400 17px var(--serif)">${esc(x.name)}</div></div>${ctl}</div>
+      <div class="warn">No longer in stock — it will be skipped.</div></div>`;
+    const lots = s.photoLots.length>1 || !L ? `<div class="lots">${s.photoLots.map(l=>`<div class="lt ${L&&l.lot===L.lot?'on':''}" data-i="${i}" data-lot="${esc(l.lot)}">
+        <div class="th" style="background-image:url('${esc(l.slabThumb||hi(l.slabId))}')"></div>
+        <div><b>Lot ${esc(l.lot)}</b><span>${esc(l.finishes.join(', ')||'—')} · ${l.qty} slab${l.qty===1?'':'s'} · ${l.renders.length} scene${l.renders.length===1?'':'s'}</span></div></div>`).join('')}</div>` : '';
+    const warn = !L ? `<div class="warn">Lot ${esc(x.lot)} is no longer in stock — pick another lot, or this stone will be skipped.</div>` : '';
+    const scenes = L && L.renders.length
+      ? `<div class="scenes">${L.renders.map(r=>{ const n=x.renders.indexOf(r.id); return `<div class="sc ${n>=0?'on':''}" data-i="${i}" data-r="${esc(r.id)}" style="background-image:url('${esc(r.thumb||hi(r.id))}')">${n>=0?`<b>${n+1}</b>`:''}</div>`; }).join('')}</div>`
+      : (L ? '<div class="note" style="padding-left:36px">This lot has no room scenes yet — slab close-up only.</div>' : '');
+    const sel = L ? x.renders.filter(id=>L.renders.some(r=>r.id===id)).length : 0;
     return `<div class="sel ${i===curIdx?'cur':''}" data-sel="${i}">
-      <div class="top"><div class="no">${i+1}</div><div class="it" style="padding:0"><div class="th" style="background-image:url('${esc(s.hero.slabThumb||hi(s.hero.slabId))}')"></div></div>
-        <div><div style="font:400 18px/1.1 var(--serif)">${esc(s.name)}</div><div class="note">${esc(s.material)} · ${x.renders.length} scene${x.renders.length===1?'':'s'} selected</div></div>
-        <div class="ctl"><button data-up="${i}" title="Move up">↑</button><button data-dn="${i}" title="Move down">↓</button><button data-rm="${i}" title="Remove">✕</button></div></div>
-      ${s.renders.length?`<div class="scenes">${scenes}</div>`:'<div class="note" style="padding-left:36px">No room scenes yet — slab close-up only.</div>'}
-      ${i===curIdx?`<div class="frm"><label>Zoom <input type="range" min="1" max="2" step="0.02" value="${x.zoom}" data-zoom="${i}"></label>
+      <div class="top"><div class="no">${i+1}</div><div class="it" style="padding:0"><div class="th" style="background-image:url('${esc(L?(L.slabThumb||hi(L.slabId)):'')}')"></div></div>
+        <div><div style="font:400 18px/1.1 var(--serif)">${esc(s.name)}</div><div class="note">${esc(s.material)}${L?` · Lot ${esc(L.lot)} · ${sel} scene${sel===1?'':'s'} selected`:''}</div></div>${ctl}</div>
+      ${warn}${lots}${scenes}
+      ${i===curIdx&&L?`<div class="frm"><label>Zoom <input type="range" min="1" max="2" step="0.02" value="${x.zoom}" data-zoom="${i}"></label>
         <label>Up / down <input type="range" min="0.2" max="0.8" step="0.01" value="${x.fy}" data-fy="${i}"></label>
         <button class="btn ghost" data-reset="${i}" style="padding:4px 8px">Reset</button></div>`:''}
     </div>`;
@@ -504,6 +537,9 @@ $('sel').addEventListener('click',e=>{
   if((b=e.target.closest('[data-dn]'))) return move(+b.dataset.dn,1);
   if((b=e.target.closest('[data-rm]'))) return removeAt(+b.dataset.rm);
   if((b=e.target.closest('[data-reset]'))){ const x=state.list[+b.dataset.reset]; x.zoom=DEF_ZOOM; x.fy=DEF_FY; save(); renderSel(); previewStill(); return; }
+  if((b=e.target.closest('.lt'))){ const i=+b.dataset.i, x=state.list[i], s=byName.get(x.name), L=s&&s.photoLots.find(l=>l.lot===b.dataset.lot);
+    if(L && x.lot!==L.lot){ x.lot=L.lot; x.renders=L.renders.slice(0,2).map(r=>r.id); x.zoom=DEF_ZOOM; x.fy=DEF_FY; }
+    curIdx=i; save(); renderSel(); previewStill(); return; }
   if((b=e.target.closest('.sc'))){ const x=state.list[+b.dataset.i], id=b.dataset.r, k=x.renders.indexOf(id);
     if(k>=0) x.renders.splice(k,1); else x.renders.push(id); save(); renderSel(); return; }
   if((b=e.target.closest('[data-sel]')) && !e.target.closest('input')){ const i=+b.dataset.sel; if(i!==curIdx){ curIdx=i; renderSel(); previewStill(); } }
@@ -527,20 +563,20 @@ for(const [k,id] of Object.entries(OPT_IDS)) $(id).addEventListener('change',()=
 function presets(){ return load(PRESET_KEY)||{}; }
 function renderPresets(){ const p=presets(); $('presets').innerHTML='<option value="">Saved lists…</option>'+Object.keys(p).sort().map(n=>`<option>${esc(n)}</option>`).join(''); }
 function savePreset(){ const n=prompt('Name for this list (e.g. "Summer whites"):'); if(!n) return; const p=presets(); p[n.trim()]=JSON.parse(JSON.stringify(state)); store(PRESET_KEY,p); renderPresets(); $('presets').value=n.trim(); }
-function loadPreset(){ const n=$('presets').value; if(!n) return; const p=presets()[n]; if(!p) return; state=JSON.parse(JSON.stringify(p)); state.opts=Object.assign({},OPT_DEFAULTS,state.opts||{}); curIdx=-1; save(); renderOpts(); renderAll(); renderSel(); previewStill(); }
+function loadPreset(){ const n=$('presets').value; if(!n) return; const p=presets()[n]; if(!p) return; state=JSON.parse(JSON.stringify(p)); state.opts=Object.assign({},OPT_DEFAULTS,state.opts||{}); normalise(state); curIdx=-1; save(); renderOpts(); renderAll(); renderSel(); previewStill(); }
 function deletePreset(){ const n=$('presets').value; if(!n||!confirm(`Delete the saved list "${n}"?`)) return; const p=presets(); delete p[n]; store(PRESET_KEY,p); renderPresets(); }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TIMELINE
 // ─────────────────────────────────────────────────────────────────────────────
 function buildTimeline(){
-  const o=state.opts, items=state.list.filter(x=>byName.has(x.name)), tl=[];
+  const o=state.opts, items=state.list.filter(x=>byName.has(x.name) && lotOf(x)), tl=[];
   const cardKinds=['quarries','finishes'];
   if(o.intro) tl.push({type:'card', kind:'intro', dur:7});
   items.forEach((x,i)=>{
-    const s=byName.get(x.name), side=i%2?'r':'l';
-    tl.push({type:'slab', stone:s, side, src:hi(s.hero.slabId), zoom:x.zoom||DEF_ZOOM, fy:x.fy==null?DEF_FY:x.fy, dur:o.slab});
-    x.renders.filter(id=>s.renders.some(r=>r.id===id)).forEach((id,k)=>tl.push({type:'render', stone:s, side, src:hi(id), dur:o.scene, n:k}));
+    const s=byName.get(x.name), L=lotOf(x), side=i%2?'r':'l';
+    tl.push({type:'slab', stone:s, side, src:hi(L.slabId), zoom:x.zoom||DEF_ZOOM, fy:x.fy==null?DEF_FY:x.fy, dur:o.slab});
+    x.renders.filter(id=>L.renders.some(r=>r.id===id)).forEach((id,k)=>tl.push({type:'render', stone:s, side, src:hi(id), dur:o.scene, n:k}));
     if(o.cards && (i+1)%4===0 && i<items.length-1) tl.push({type:'card', kind:cardKinds[((i+1)/4-1)%2], dur:6.5});
   });
   if(o.end) tl.push({type:'card', kind:'end', dur:10});
@@ -550,7 +586,7 @@ function buildTimeline(){
 }
 function updateSummary(){
   const {tl,total}=buildTimeline();
-  $('sStones').textContent=state.list.filter(x=>byName.has(x.name)).length;
+  $('sStones').textContent=state.list.filter(x=>byName.has(x.name) && lotOf(x)).length;
   $('sScenes').textContent=tl.filter(s=>s.type==='render').length;
   $('sLen').textContent=fmtTime(total);
   $('bGen').disabled=!tl.some(s=>s.type!=='card');
@@ -573,8 +609,9 @@ async function loadAsset(src){
     }
     // Blurred, darkened backdrop for framed scenes and cards — built once, small.
     const b = new OffscreenCanvas(480,270), bx=b.getContext('2d');
-    bx.filter='blur(10px)'; coverDraw(bx, img, 528, 297, -24, -13, 1); bx.filter='none';
-    bx.fillStyle='rgba(14,12,10,.62)'; bx.fillRect(0,0,480,270);
+    // Heavy blur so it reads as a soft wash of colour, never as a second picture.
+    bx.filter='blur(28px)'; coverDraw(bx, img, 600, 338, -60, -34, 1); bx.filter='none';
+    bx.fillStyle='rgba(14,12,10,.7)'; bx.fillRect(0,0,480,270);
     return {img, blur:b};
   })();
   cache.set(src, p);
@@ -727,13 +764,13 @@ const pv=$('pv'), pctx=pv.getContext('2d');
 let previewing=false;
 async function previewStill(){
   if(previewing) return;
-  const x=state.list[curIdx], s=x&&byName.get(x.name);
+  const x=state.list[curIdx], s=x&&byName.get(x.name), L=x&&lotOf(x);
   pctx.setTransform(1,0,0,1,0,0); pctx.fillStyle='#000'; pctx.fillRect(0,0,pv.width,pv.height);
-  if(!s) return;
+  if(!s||!L) return;
   try{
-    const a=await loadAsset(hi(s.hero.slabId));
+    const a=await loadAsset(hi(L.slabId));
     if(previewing) return;
-    const sc={type:'slab', stone:s, side:curIdx%2?'r':'l', zoom:x.zoom, fy:x.fy, dur:state.opts.slab, src:hi(s.hero.slabId)};
+    const sc={type:'slab', stone:s, side:curIdx%2?'r':'l', zoom:x.zoom, fy:x.fy, dur:state.opts.slab, src:hi(L.slabId)};
     pctx.setTransform(pv.width/W,0,0,pv.width/W,0,0); drawSlab(pctx, sc, a, sc.dur*0.55);
   }catch(e){ setStatus('Could not load the slab photo for '+s.name, true); }
 }
