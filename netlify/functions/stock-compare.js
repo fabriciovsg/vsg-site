@@ -12,7 +12,7 @@
 
 import { getReportRows, stockSource, triggerRefresh } from '../lib/stock.js';
 import { buildRows, compareRows } from '../lib/stock-merge.js';
-import { readSnapshot, } from '../lib/stock-store.js';
+import { readSnapshot } from '../lib/stock-store.js';
 import { apiConfigured } from '../lib/vavastone.js';
 import { verifyToken } from '../lib/auth.js';
 import { guard, json, fail, bearer } from '../lib/http.js';
@@ -24,8 +24,8 @@ export default guard(async (req) => {
   const info = { stockSource: stockSource(), apiKeyConfigured: apiConfigured() };
 
   if (url.searchParams.get('refresh') === '1') {
-    triggerRefresh(true);
-    return json(req, { ...info, refreshTriggered: true, note: 'Give it a few minutes, then call this again without ?refresh=1' });
+    const t = await triggerRefresh(true, url.origin);
+    return json(req, { ...info, refreshTriggered: t.started, trigger: t, note: t.started ? 'Give it a few minutes, then call this again without ?refresh=1' : 'The refresh did NOT start; see trigger' });
   }
 
   const snap = await readSnapshot().catch(() => null);

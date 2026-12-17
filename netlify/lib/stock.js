@@ -105,17 +105,34 @@ export function stockSource() {
     ? 'api' : 'report';
 }
 
-/** Ask the background function to refresh the snapshot. Fire and forget. */
-export function triggerRefresh(force = false) {
-  if (!force && Date.now() - _lastTrigger < TRIGGER_COOLDOWN_MS) return;
+/**
+ * Ask the background function to refresh the snapshot.
+ *
+ * This MUST be awaited by the caller: a serverless function is frozen as soon as
+ * it returns its response, so a request left running in the background is never
+ * sent. The background function answers 202 straight away, so the wait is short.
+ * `baseHint` is the origin of the incoming request when the caller has one.
+ * Never throws; resolves to { started, status?, base?, error? }.
+ */
+export async function triggerRefresh(force = false, baseHint = '') {
+  if (!force && Date.now() - _lastTrigger < TRIGGER_COOLDOWN_MS) return { started: false, reason: 'cooldown' };
+  const base = process.env.SITE_URL || baseHint || process.env.DEPLOY_PRIME_URL || process.env.URL;
+  if (!base) return { started: false, error: 'no site URL known (set SITE_URL)' };
   _lastTrigger = Date.now();
-  const base = process.env.SITE_URL || process.env.DEPLOY_PRIME_URL || process.env.URL;
-  if (!base) return;
   const full = force ? '?force=1' : '';
-  fetch(`${base.replace(/\/$/, '')}/.netlify/functions/stock-refresh-background${full}`, {
-    method: 'POST',
-    headers: { 'x-refresh-secret': process.env.REFRESH_SECRET || '' },
-  }).catch(err => console.error('[stock] refresh trigger failed:', err && err.message));
+  const clean = base.replace(/\/$/, '');
+  try {
+    const res = await fetch(`${clean}/.netlify/functions/stock-refresh-background${full}`, {
+      method: 'POST',
+      headers: { 'x-refresh-secret': process.env.REFRESH_SECRET || '' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok && res.status !== 202) console.error('[stock] refresh trigger got status', res.status);
+    return { started: res.status === 202 || res.ok, status: res.status, base: clean };
+  } catch (err) {
+    console.error('[stock] refresh trigger failed:', err && err.message);
+    return { started: false, error: String(err && err.message || err), base: clean };
+  }
 }
 
 function snapshotUsable(snap) {
@@ -141,7 +158,7 @@ export async function getStockRows() {
   }
 
   const age = snap && snap.builtAt ? Date.now() - Date.parse(snap.builtAt) : Infinity;
-  if (age > REFRESH_AFTER_MS) triggerRefresh();
+  if (age > REFRESH_AFTER_MS) await triggerRefresh();
 
   if (!snapshotUsable(snap) || age > MAX_SNAPSHOT_AGE_MS) {
     const r = await getReportRows();
