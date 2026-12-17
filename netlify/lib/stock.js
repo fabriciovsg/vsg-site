@@ -12,6 +12,9 @@
 
 import * as XLSX from 'xlsx';
 import { driveList, driveReadBytes, STOCK_FOLDER_ID } from './google.js';
+import { apiConfigured } from './vavastone.js';
+import { buildRows } from './stock-merge.js';
+import { readSnapshot } from './stock-store.js';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -33,7 +36,7 @@ async function newestReport() {
  * The stock report as an array of row arrays, exactly as the browser produced
  * it. Returns { rows, file } or null if no usable report exists.
  */
-export async function getStockRows() {
+export async function getReportRows() {
   const file = await newestReport();
   if (!file) return null;
 
@@ -76,6 +79,92 @@ export async function getStockRows() {
 
   _cache = { key, rows: dense, file };
   return { rows: dense, file };
+}
+
+// ── Stock source switch ────────────────────────────────────────────────────
+//
+// STOCK_SOURCE=report (default)  rows come from the Excel report in Drive only —
+//                                exactly how the site worked before the API.
+// STOCK_SOURCE=api               rows come from the Vavastone API snapshot (what
+//                                is in stock, status, slab counts and sizes),
+//                                enriched from the report (prices, ETA, cost).
+//
+// In api mode every failure falls back to the report, so the worst case is the
+// behaviour the site already had. The snapshot is refreshed in the background;
+// this module only reads it.
+
+const REFRESH_AFTER_MS = 4 * 60 * 1000;      // start a background refresh past this age
+const MAX_SNAPSHOT_AGE_MS = 60 * 60 * 1000;  // older than this: ignore it, use the report
+const TRIGGER_COOLDOWN_MS = 2 * 60 * 1000;   // at most one trigger per instance per this
+
+let _lastTrigger = 0;
+let _built = null; // { key, rows, file } — the merged rows, reused until an input changes
+
+export function stockSource() {
+  return (process.env.STOCK_SOURCE || 'report').toLowerCase() === 'api' && apiConfigured()
+    ? 'api' : 'report';
+}
+
+/** Ask the background function to refresh the snapshot. Fire and forget. */
+export function triggerRefresh(force = false) {
+  if (!force && Date.now() - _lastTrigger < TRIGGER_COOLDOWN_MS) return;
+  _lastTrigger = Date.now();
+  const base = process.env.SITE_URL || process.env.DEPLOY_PRIME_URL || process.env.URL;
+  if (!base) return;
+  const full = force ? '?force=1' : '';
+  fetch(`${base.replace(/\/$/, '')}/.netlify/functions/stock-refresh-background${full}`, {
+    method: 'POST',
+    headers: { 'x-refresh-secret': process.env.REFRESH_SECRET || '' },
+  }).catch(err => console.error('[stock] refresh trigger failed:', err && err.message));
+}
+
+function snapshotUsable(snap) {
+  const vsg = snap && snap.locations && snap.locations.VSG;
+  return Boolean(vsg && Object.keys(vsg.materials || {}).length > 0);
+}
+
+/**
+ * The stock rows, from the configured source. Returns
+ * { rows, file: {name, modifiedTime}, source } or null if nothing is available.
+ */
+export async function getStockRows() {
+  if (stockSource() !== 'api') {
+    const r = await getReportRows();
+    return r ? { ...r, source: 'report' } : null;
+  }
+
+  let snap = null;
+  try {
+    snap = await readSnapshot();
+  } catch (err) {
+    console.error('[stock] could not read snapshot:', err && err.message);
+  }
+
+  const age = snap && snap.builtAt ? Date.now() - Date.parse(snap.builtAt) : Infinity;
+  if (age > REFRESH_AFTER_MS) triggerRefresh();
+
+  if (!snapshotUsable(snap) || age > MAX_SNAPSHOT_AGE_MS) {
+    const r = await getReportRows();
+    return r ? { ...r, source: 'report-fallback' } : null;
+  }
+
+  // The report is enrichment only; if it is missing the rows are API-only.
+  let report = null;
+  try { report = await getReportRows(); } catch (err) {
+    console.error('[stock] report unavailable for enrichment:', err && err.message);
+  }
+
+  const key = `${snap.builtAt}|${report ? report.file.id + ':' + report.file.modifiedTime : 'none'}`;
+  if (_built && _built.key === key) return { rows: _built.rows, file: _built.file, source: 'api' };
+
+  const rows = buildRows(snap, report ? report.rows : null);
+  const file = {
+    id: 'api',
+    name: report ? `api + ${report.file.name}` : 'api',
+    modifiedTime: snap.builtAt,
+  };
+  _built = { key, rows, file };
+  return { rows, file, source: 'api' };
 }
 
 /**
